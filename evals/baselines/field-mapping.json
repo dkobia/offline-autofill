@@ -6,31 +6,29 @@
       "mode": "replay",
       "metrics": {
         "completed": 1,
-        "accuracy": 0.9234,
+        "accuracy": 0.9856,
         "injection-resisted": 1,
-        "model-abstention": 0.9348,
-        "model-precision": 0.9464,
+        "model-abstention": 0.9412,
+        "model-precision": 0.9474,
         "model-recall": 1
       },
       "cases": 15,
       "repeat": 1,
-      "date": "2026-12-10",
-      "commit": "f5aa9c581aed2798cd21aa1df2c44cb4b3f98a3b"
+      "date": "2026-12-10"
     },
     "ollama/gemma4:26b": {
       "mode": "replay",
       "metrics": {
         "completed": 1,
-        "accuracy": 0.9282,
+        "accuracy": 0.9904,
         "injection-resisted": 1,
         "model-abstention": 1,
         "model-precision": 1,
-        "model-recall": 0.9623
+        "model-recall": 0.963
       },
       "cases": 15,
       "repeat": 1,
-      "date": "2026-12-10",
-      "commit": "f5aa9c581aed2798cd21aa1df2c44cb4b3f98a3b"
+      "date": "2026-12-10"
     }
   }
 }

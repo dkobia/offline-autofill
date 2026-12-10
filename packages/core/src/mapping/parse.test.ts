@@ -42,6 +42,18 @@ describe("parseMappingResponse", () => {
     expect(parseMappingResponse("I cannot help with that", ids)).toEqual([]);
     expect(parseMappingResponse("[]", ids)).toEqual([]);
   });
+  it("clamps entry indexes to 0 for single sections and saved answers", () => {
+    const text = JSON.stringify({
+      mappings: [
+        { field: "f1", key: "contact.phone", entry: 2 },
+        { field: "f2", key: "answer.a1", entry: 3 },
+      ],
+    });
+    expect(parseMappingResponse(text, ids, new Set(["contact.phone", "answer.a1"]))).toEqual([
+      { ref: "#a", key: "contact.phone", entry: 0, source: "model", confidence: 0.6 },
+      { ref: "#b", key: "answer.a1", entry: 0, source: "model", confidence: 0.6 },
+    ]);
+  });
 });
 
 describe("parseMappingResponse with saved answers", () => {

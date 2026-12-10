@@ -59,14 +59,10 @@ const rules = defineSuite<FormInput, MappingOutput, FormExpected>({
       ];
     }),
   ],
-  // Floors just under what the rules reach today (88% precision, 70% accuracy
-  // on these forms); the committed baseline, checked with
-  // --fail-on-regression in CI, catches any drop below today exactly. The
-  // precision misses are known defects listed in the report: third parties'
-  // names and contacts taken for the user's, a second job numbered as the
-  // first, entries on single sections, a placeholder outranking its label.
-  // Raise the floor as they are fixed.
-  gates: { "rules-precision": 0.85, accuracy: 0.65 },
+  // Rules must never put the user's data into the wrong field (100% precision
+  // on these forms, 74% accuracy); the committed baseline, checked with
+  // --fail-on-regression in CI, catches any drop below today exactly.
+  gates: { "rules-precision": 1, accuracy: 0.72 },
   show,
 });
 

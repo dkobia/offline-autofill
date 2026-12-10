@@ -55,6 +55,55 @@ describe("resolveMappings", () => {
     expect(result.unmapped.map((f) => f.id)).toContain("country");
   });
 
+  it("refuses built-in profile keys from the model on third-party fields while still allowing saved answers", async () => {
+    const referee = {
+      ref: "#referee",
+      tag: "input" as const,
+      type: "text",
+      name: "q14",
+      label: "Referee's full name",
+      sectionText: "Reference",
+      visible: true,
+      editable: true,
+      hasValue: false,
+    };
+    const answers = [{ key: "answer.ref" as const, question: "Professional reference name" }];
+    const wrongProfile: FieldMapper = {
+      name: "fake",
+      mapFields: async () => [{ ref: referee.ref, key: "education.institution", entry: 0, source: "model", confidence: 0.6 }],
+    };
+    const dropped = await resolveMappings([referee], wrongProfile, { answers });
+    expect(dropped.mappings).toEqual([]);
+    expect(dropped.unmapped.map((f) => f.ref)).toEqual(["#referee"]);
+
+    const savedAnswer: FieldMapper = {
+      name: "fake",
+      mapFields: async () => [{ ref: referee.ref, key: "answer.ref", entry: 0, source: "model", confidence: 0.6 }],
+    };
+    const kept = await resolveMappings([referee], savedAnswer, { answers });
+    expect(kept.mappings).toEqual([{ ref: "#referee", key: "answer.ref", entry: 0, source: "model", confidence: 0.6 }]);
+  });
+
+  it("still accepts model mappings under a manager job-title page heading", async () => {
+    const fieldUnderJobHeading = {
+      ref: "#where",
+      tag: "input" as const,
+      type: "text",
+      name: "loc",
+      label: "Where are you based?",
+      sectionText: "Engineering Manager",
+      visible: true,
+      editable: true,
+      hasValue: false,
+    };
+    const mapper: FieldMapper = {
+      name: "fake",
+      mapFields: async () => [{ ref: "#where", key: "address.city", entry: 0, source: "model", confidence: 0.6 }],
+    };
+    const result = await resolveMappings([fieldUnderJobHeading], mapper);
+    expect(result.mappings).toEqual([{ ref: "#where", key: "address.city", entry: 0, source: "model", confidence: 0.6 }]);
+  });
+
   it("never offers blocked or invisible fields to anyone", async () => {
     const login = collectFields(loadFixture("hidden-fields.html"));
     const mapper: FieldMapper = { name: "fake", mapFields: vi.fn(async () => []) };
