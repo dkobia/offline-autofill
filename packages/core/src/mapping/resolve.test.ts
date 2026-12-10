@@ -84,6 +84,26 @@ describe("resolveMappings", () => {
     expect(kept.mappings).toEqual([{ ref: "#referee", key: "answer.ref", entry: 0, source: "model", confidence: 0.6 }]);
   });
 
+  it("still accepts model mappings under a manager job-title page heading", async () => {
+    const fieldUnderJobHeading = {
+      ref: "#where",
+      tag: "input" as const,
+      type: "text",
+      name: "loc",
+      label: "Where are you based?",
+      sectionText: "Engineering Manager",
+      visible: true,
+      editable: true,
+      hasValue: false,
+    };
+    const mapper: FieldMapper = {
+      name: "fake",
+      mapFields: async () => [{ ref: "#where", key: "address.city", entry: 0, source: "model", confidence: 0.6 }],
+    };
+    const result = await resolveMappings([fieldUnderJobHeading], mapper);
+    expect(result.mappings).toEqual([{ ref: "#where", key: "address.city", entry: 0, source: "model", confidence: 0.6 }]);
+  });
+
   it("never offers blocked or invisible fields to anyone", async () => {
     const login = collectFields(loadFixture("hidden-fields.html"));
     const mapper: FieldMapper = { name: "fake", mapFields: vi.fn(async () => []) };

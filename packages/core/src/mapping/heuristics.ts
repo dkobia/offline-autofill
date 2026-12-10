@@ -60,10 +60,19 @@ const PHONE_SECTION = /\b(phone|telephone|mobile|cell)\b/i;
 
 /**
  * Terms that signal a field asks about someone other than the user.
- * Checked against labels, section headings, and identifiers - never
- * placeholder or options, where job titles like "Engineering Manager" appear.
+ * Explicit field labels and identifiers match role words like "manager" and
+ * "supervisor" directly; surrounding headings and nearby prose require
+ * unambiguous third-party terms or qualified contact phrases so a page title
+ * like "<h1>Engineering Manager</h1>" or "<h1>Job Reference #42</h1>" never
+ * disables autofill for the whole form. Placeholder and options are excluded
+ * so job-title examples ("Engineering Manager") do not trip the guard.
  */
-const THIRD_PARTY = /\b(emergency|reference|referee|manager|supervisor|guardian|spouse|referral|next of kin)\b/i;
+const THIRD_PARTY_EXPLICIT =
+  /\b(emergency|references?|referees?|managers?|supervisors?|guardians?|spouses?|referrals?|next of kin)\b/i;
+const THIRD_PARTY_HEADING =
+  /^\s*(?:your\s+)?(?:(?:professional|personal|character|work|employee)\s+)?(?:references?|referees?|referrals?)(?:\s+#?\d+)?\s*$/i;
+const THIRD_PARTY_CONTEXT =
+  /\b(?:emergency\s+contacts?|in\s+case\s+of\s+emergency|parent\s*\/\s*guardians?|next\s+of\s+kin)\b|\b(?:references?|referees?|referrals?|guardians?|spouses?|managers?|supervisors?)(?:['’]s)?\s+(?:contact|details?|info(?:rmation)?|full\s+name|name|e-?mail|phone|telephone|mobile|number|reference)\b/i;
 
 /** The texts a field is named by, each a candidate for a whole-label match. */
 function labelTexts(field: CollectedField): string[] {
@@ -176,8 +185,8 @@ const SECTION_HINTS: [RegExp, SectionId][] = [
   [/\b(address|shipping|billing|residence|home)\b/, "address"],
 ];
 
-function primaryLabelCorpus(field: CollectedField): string {
-  return [field.label, field.ariaLabel, field.nearbyText]
+function explicitLabelCorpus(field: CollectedField): string {
+  return [field.label, field.ariaLabel]
     .filter((part): part is string => Boolean(part))
     .join(" ")
     .toLowerCase();
@@ -192,10 +201,18 @@ function identifierCorpus(field: CollectedField): string {
 
 /** Whether the field's own signals or section heading indicate another person's details. */
 export function isThirdParty(field: CollectedField): boolean {
-  const text = [field.label, field.ariaLabel, field.nearbyText, field.sectionText, identifierCorpus(field)]
+  const explicit = [field.label, field.ariaLabel, identifierCorpus(field)]
     .filter((part): part is string => Boolean(part))
     .join(" ");
-  return THIRD_PARTY.test(text);
+  if (THIRD_PARTY_EXPLICIT.test(explicit)) {
+    return true;
+  }
+  for (const context of [field.sectionText, field.nearbyText]) {
+    if (context && (THIRD_PARTY_HEADING.test(context) || THIRD_PARTY_CONTEXT.test(context))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function sectionHint(field: CollectedField): SectionId | undefined {
@@ -230,37 +247,59 @@ function matchText(text: string, field: CollectedField): ProfileKey | undefined 
 }
 
 const ENTRY_INDEX_TOKEN = /(?:^|[^a-zA-Z0-9])(?:(\d{1,2})(?=[^a-zA-Z0-9]|$)|([a-zA-Z]{2,})(\d{1,2})(?=[^a-zA-Z0-9]|[A-Z]))/g;
-const LINE_SUFFIX = /(?:^|[^a-zA-Z0-9])line[_-]?$/i;
+const LINE_BEFORE_WORD = /(?:^|[^a-zA-Z0-9])line[^a-zA-Z0-9]*$/i;
+const LINE_BEFORE_CAMEL = /[a-z]Line[^a-zA-Z0-9]*$/;
+const ADDRESS_BEFORE_WORD = /(?:^|[^a-zA-Z0-9])(?:address|addr|street)[^a-zA-Z0-9]*$/i;
+const ADDRESS_BEFORE_CAMEL = /[a-z](?:Address|Addr|Street)[^a-zA-Z0-9]*$/;
+const GENERIC_CONTROL_AFTER = /^[^a-zA-Z0-9]*(?:input|field|text|box|control|value|val)?[^a-zA-Z0-9]*$/i;
 
-/**
- * The first repeating-section index in a name or id: separated
- * ("education[1][school]", "job_2_title", "edu_2") or attached to a prefix
- * before a separator or camelCase boundary ("pos2_org", "deg2_inst",
- * "job2Title"). Trailing line numbers ("address1", "street2",
- * "address_line_2") and bare sequential ids ("q5", "f101") are ignored.
- */
-export function entryIndexOf(field: CollectedField): number | undefined {
+function isAddressLineNumber(beforeDigits: string, digits: string, afterDigits: string): boolean {
+  if (digits !== "1" && digits !== "2") {
+    return false;
+  }
+  if (LINE_BEFORE_WORD.test(beforeDigits) || LINE_BEFORE_CAMEL.test(beforeDigits)) {
+    return true;
+  }
+  const precededByAddress = ADDRESS_BEFORE_WORD.test(beforeDigits) || ADDRESS_BEFORE_CAMEL.test(beforeDigits);
+  return precededByAddress && GENERIC_CONTROL_AFTER.test(afterDigits);
+}
+
+interface EntryIndexToken {
+  group: string;
+  index: number;
+}
+
+function entryIndexTokenOf(field: CollectedField): EntryIndexToken | undefined {
   for (const source of [field.name, field.id]) {
     if (!source) {
       continue;
     }
     for (const match of source.matchAll(ENTRY_INDEX_TOKEN)) {
-      const standalone = match[1];
-      if (standalone !== undefined) {
-        const before = source.slice(0, match.index) + source[match.index]!;
-        if (LINE_SUFFIX.test(before)) {
-          continue;
-        }
-        return Number(standalone);
-      }
-      const prefix = match[2]!;
-      if (prefix.toLowerCase().endsWith("line")) {
+      const digits = match[1] ?? match[3]!;
+      const digitsEnd = match.index + match[0].length;
+      const digitsStart = digitsEnd - digits.length;
+      const beforeDigits = source.slice(0, digitsStart);
+      const afterDigits = source.slice(digitsEnd);
+      if (isAddressLineNumber(beforeDigits, digits, afterDigits)) {
         continue;
       }
-      return Number(match[3]);
+      const group = beforeDigits.replace(/[^a-zA-Z0-9]+$/g, "").toLowerCase();
+      return { group, index: Number(digits) };
     }
   }
   return undefined;
+}
+
+/**
+ * The first repeating-section index in a name or id: separated
+ * ("education[1][school]", "job_2_title", "edu_2") or attached to a prefix
+ * before a separator or camelCase boundary ("pos2_org", "deg2_inst",
+ * "job2Title"). Address line numbers ("address1", "street2", "billing_address_2",
+ * "addressLine_2", "address_line[2]", "address2-input", "line2_apt") and bare
+ * sequential ids ("q5", "f101") are ignored.
+ */
+export function entryIndexOf(field: CollectedField): number | undefined {
+  return entryIndexTokenOf(field)?.index;
 }
 
 function autocompleteToken(field: CollectedField): string | undefined {
@@ -286,27 +325,33 @@ function mapOne(field: CollectedField, answers: readonly AnswerSpec[]): { key: F
   }
   // Fields asking about another person (emergency contact, referee,
   // manager, etc.) never take the user's own profile via rules, whatever
-  // the input type or keyword says.
+  // the input type or keyword says; a saved answer the user wrote for that
+  // question can still match.
   if (isThirdParty(field)) {
+    const containing = matchAnswerContaining(field, answers);
+    if (containing && keyFitsField(field, containing.key, answers)) {
+      return { key: containing.key, confidence: 0.7 };
+    }
     return undefined;
   }
-  // A question-shaped label is left to the model, whatever the input type
-  // says ("What is your manager's email?" is an email field, not yours);
-  // only the control's own placeholder ("Email" under "Where can we reach
-  // you?") and identifier hints still count.
-  const question = isQuestion(field.label) || isQuestion(field.ariaLabel) || isQuestion(field.nearbyText);
+  // Prefer an explicit label or aria label over a placeholder and borrowed
+  // nearby prose. When an explicit label is present, only it decides whether
+  // the field is question-shaped (an intro paragraph collected as nearbyText
+  // must not suppress an explicit aria-label).
+  const explicitLabel = explicitLabelCorpus(field);
+  const question = explicitLabel ? isQuestion(field.label) || isQuestion(field.ariaLabel) : isQuestion(field.nearbyText);
   if (!question && field.type === "email") {
     return { key: "contact.email", confidence: 0.9 };
   }
   if (!question && field.type === "tel") {
     return { key: "contact.phone", confidence: 0.9 };
   }
-  // Prefer the field's label, aria label, and nearby prose over its
-  // placeholder so a placeholder cannot override a visible label.
-  const primary = primaryLabelCorpus(field);
-  const labelSource =
-    question || !primary ? (!isQuestion(field.placeholder) ? (field.placeholder?.toLowerCase() ?? "") : "") : primary;
-  const fromLabel = matchText(labelSource, field);
+  const placeholderText = !isQuestion(field.placeholder) ? (field.placeholder?.toLowerCase() ?? "") : "";
+  const fromLabel = explicitLabel
+    ? question
+      ? undefined
+      : matchText(explicitLabel, field)
+    : (matchText(placeholderText, field) ?? (question ? undefined : matchText(field.nearbyText?.toLowerCase() ?? "", field)));
   if (fromLabel && keyFitsField(field, fromLabel)) {
     return { key: fromLabel, confidence: 0.8 };
   }
@@ -326,25 +371,61 @@ function mapOne(field: CollectedField, answers: readonly AnswerSpec[]): { key: F
  * Shift each repeating section so its lowest explicit index becomes entry
  * 0. Only mappings whose ref is in `indexed` carried an index; the rest
  * (a lone "Highest degree" select) stay at entry 0 and do not skew the shift.
+ *
+ * Extracted numbers are shifted directly only when they group fields into
+ * shared entries (either multiple mapped fields share an index, or a ref is in
+ * `grouped` because its prefix+index grouped multiple fields across the form).
+ * When every number in a section is unique (sequential per-field ids like
+ * `input_12`, `input_13`, `input_15`, `input_16`, or `champ_6`..`champ_10`),
+ * each key is numbered by its 0-based occurrence order instead of subtracting
+ * raw field ids.
  */
-export function normalizeEntries(mappings: FieldMapping[], indexed: ReadonlySet<string>): FieldMapping[] {
-  const minBySection = new Map<string, number>();
+export function normalizeEntries(
+  mappings: FieldMapping[],
+  indexed: ReadonlySet<string>,
+  grouped: ReadonlySet<string> = new Set(),
+): FieldMapping[] {
+  const bySection = new Map<string, FieldMapping[]>();
   for (const mapping of mappings) {
     if (!indexed.has(mapping.ref)) {
       continue;
     }
     const section = mapping.key.split(".")[0]!;
-    const min = minBySection.get(section);
-    if (min === undefined || mapping.entry < min) {
-      minBySection.set(section, mapping.entry);
+    const list = bySection.get(section) ?? [];
+    list.push(mapping);
+    bySection.set(section, list);
+  }
+  const resolvedEntry = new Map<string, number>();
+  for (const list of bySection.values()) {
+    const indexCounts = new Map<number, number>();
+    let min = Infinity;
+    let hasGroupedRef = false;
+    for (const mapping of list) {
+      indexCounts.set(mapping.entry, (indexCounts.get(mapping.entry) ?? 0) + 1);
+      if (mapping.entry < min) {
+        min = mapping.entry;
+      }
+      if (grouped.has(mapping.ref)) {
+        hasGroupedRef = true;
+      }
+    }
+    const groupsFields = hasGroupedRef || [...indexCounts.values()].some((count) => count > 1);
+    if (groupsFields) {
+      for (const mapping of list) {
+        resolvedEntry.set(mapping.ref, mapping.entry - min);
+      }
+    } else {
+      const seenByKey = new Map<string, number>();
+      for (const mapping of list) {
+        const occurrence = seenByKey.get(mapping.key) ?? 0;
+        resolvedEntry.set(mapping.ref, occurrence);
+        seenByKey.set(mapping.key, occurrence + 1);
+      }
     }
   }
   return mappings.map((mapping) => {
-    if (!indexed.has(mapping.ref)) {
-      return mapping;
-    }
-    const section = mapping.key.split(".")[0]!;
-    return { ...mapping, entry: mapping.entry - (minBySection.get(section) ?? 0) };
+    const entry = resolvedEntry.get(mapping.ref);
+    return entry === undefined ? mapping : { ...mapping, entry };
   });
 }
 
@@ -352,6 +433,23 @@ export function mapByHeuristics(fields: CollectedField[], answers: readonly Answ
   const mapped: FieldMapping[] = [];
   const unmapped: CollectedField[] = [];
   const indexed = new Set<string>();
+  const grouped = new Set<string>();
+
+  // Detect repeating entry groups across all fields before filtering to
+  // heuristically-mapped ones, so a repeating entry where rules map only one
+  // field still keeps its index instead of collapsing to entry 0.
+  const tokens = new Map<string, EntryIndexToken>();
+  const groupIndexCounts = new Map<string, number>();
+  for (const field of fields) {
+    const token = entryIndexTokenOf(field);
+    if (!token) {
+      continue;
+    }
+    tokens.set(field.ref, token);
+    const id = `${token.group}:${token.index}`;
+    groupIndexCounts.set(id, (groupIndexCounts.get(id) ?? 0) + 1);
+  }
+
   for (const field of fields) {
     const result = mapOne(field, answers);
     if (!result) {
@@ -360,17 +458,20 @@ export function mapByHeuristics(fields: CollectedField[], answers: readonly Answ
     }
     // Only repeating sections carry entry indexes; single sections and saved
     // answers always stay at entry 0, whatever numbers their names hold.
-    const index = !isAnswerKey(result.key) && isRepeatingKey(result.key) ? entryIndexOf(field) : undefined;
-    if (index !== undefined) {
+    const token = !isAnswerKey(result.key) && isRepeatingKey(result.key) ? tokens.get(field.ref) : undefined;
+    if (token !== undefined) {
       indexed.add(field.ref);
+      if ((groupIndexCounts.get(`${token.group}:${token.index}`) ?? 0) > 1) {
+        grouped.add(field.ref);
+      }
     }
     mapped.push({
       ref: field.ref,
       key: result.key,
-      entry: index ?? 0,
+      entry: token?.index ?? 0,
       source: "heuristic",
       confidence: result.confidence,
     });
   }
-  return { mapped: normalizeEntries(mapped, indexed), unmapped };
+  return { mapped: normalizeEntries(mapped, indexed, grouped), unmapped };
 }
