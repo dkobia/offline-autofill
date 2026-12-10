@@ -5,7 +5,8 @@
 import type { CollectedField } from "../forms/collect";
 import { assessField } from "../forms/sensitivity";
 import type { AnswerSpec } from "../profile/answers";
-import { keyFitsField, mapByHeuristics } from "./heuristics";
+import { isProfileKey } from "../profile/keys";
+import { isThirdParty, keyFitsField, mapByHeuristics } from "./heuristics";
 import type { FieldMapping } from "./types";
 
 /** What a mapper is given beside the fields: the saved answers as keys and questions, and a way to cancel. */
@@ -68,10 +69,14 @@ export async function resolveMappings(fields: CollectedField[], mapper?: FieldMa
     mapOptions.signal = options.signal;
   }
   // The model answers for the fields it was asked about, with keys that fit
-  // the control; anything else is discarded, not trusted.
+  // the control and never put the user's own profile into a third-party field;
+  // anything else is discarded, not trusted.
   const fromModel = (await mapper.mapFields(unmapped, mapOptions)).filter((mapping) => {
     const field = byRef.get(mapping.ref);
-    return field !== undefined && keyFitsField(field, mapping.key, answers);
+    if (!field || !keyFitsField(field, mapping.key, answers)) {
+      return false;
+    }
+    return !(isProfileKey(mapping.key) && isThirdParty(field));
   });
   const modelRefs = new Set(fromModel.map((mapping) => mapping.ref));
   const stillUnmapped = unmapped.filter((field) => !modelRefs.has(field.ref));

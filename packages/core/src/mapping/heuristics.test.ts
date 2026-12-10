@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadFixture } from "../fixtures.test-util";
 import { collectFields, type CollectedField } from "../forms/collect";
 import type { AnswerSpec } from "../profile/answers";
-import { entryIndexOf, keyFitsField, mapByHeuristics, normalizeEntries } from "./heuristics";
+import { entryIndexOf, isThirdParty, keyFitsField, mapByHeuristics, normalizeEntries } from "./heuristics";
 import type { FieldMapping } from "./types";
 
 function field(partial: Partial<CollectedField>): CollectedField {
@@ -155,14 +155,129 @@ describe("mapByHeuristics guards", () => {
       ["#t5", "address.line1"],
     ]);
   });
+
+  it("abstains on third-party contacts across labels, headings, identifiers, and typed inputs", () => {
+    const { mapped, unmapped } = mapByHeuristics([
+      field({ name: "q11", label: "Emergency contact name", sectionText: "Emergency contact" }),
+      field({ name: "q12", type: "tel", label: "Emergency contact phone", sectionText: "Emergency contact" }),
+      field({ name: "q14", label: "Referee's full name", sectionText: "Reference" }),
+      field({ name: "q15", type: "email", label: "Referee's email address", sectionText: "Reference" }),
+      field({ name: "sec_phone", type: "tel", label: "Phone", sectionText: "Guardian details" }),
+      field({ name: "supervisor_email", type: "email", label: "Email" }),
+      field({ name: "spouse_name", label: "Spouse name" }),
+      field({ name: "kin", label: "Next of kin phone", type: "tel" }),
+      field({ name: "referral_email", label: "Referral email" }),
+      // Placeholder and options mentioning "Manager" do not trip the guard on the user's own job title.
+      field({ name: "role", label: "Job title", placeholder: "e.g. Engineering Manager" }),
+      field({
+        name: "level",
+        tag: "select",
+        type: "select",
+        label: "Role",
+        options: [{ value: "em", label: "Engineering Manager" }],
+      }),
+    ]);
+    expect(unmapped.map((f) => f.name)).toEqual([
+      "q11",
+      "q12",
+      "q14",
+      "q15",
+      "sec_phone",
+      "supervisor_email",
+      "spouse_name",
+      "kin",
+      "referral_email",
+    ]);
+    expect(mapped.map((m) => [m.ref, m.key])).toEqual([
+      ["#role", "employment.title"],
+      ["#level", "employment.title"],
+    ]);
+    expect(isThirdParty(field({ name: "role", label: "Job title", placeholder: "Engineering Manager" }))).toBe(false);
+    expect(isThirdParty(field({ name: "x", label: "Phone", sectionText: "Manager contact" }))).toBe(true);
+  });
+
+  it("still allows explicit autocomplete and exact saved answers on third-party fields", () => {
+    const saved: AnswerSpec[] = [{ key: "answer.ec", question: "Emergency contact name" }];
+    const { mapped } = mapByHeuristics(
+      [
+        field({ name: "ec", label: "Emergency contact name" }),
+        field({ name: "auto", type: "email", label: "Manager email", autocomplete: "email" }),
+      ],
+      saved,
+    );
+    expect(mapped.map((m) => [m.ref, m.key])).toEqual([
+      ["#ec", "answer.ec"],
+      ["#auto", "contact.email"],
+    ]);
+  });
+
+  it("never maps checkboxes to profile keys or saved answers", () => {
+    const saved: AnswerSpec[] = [{ key: "answer.opt", question: "Recevoir nos offres par e-mail" }];
+    const { mapped, unmapped } = mapByHeuristics(
+      [
+        field({ name: "champ_12", type: "checkbox", label: "Recevoir nos offres par e-mail" }),
+        field({ name: "updates", type: "checkbox", label: "Email updates", autocomplete: "email" }),
+      ],
+      saved,
+    );
+    expect(mapped).toEqual([]);
+    expect(unmapped.map((f) => f.name)).toEqual(["champ_12", "updates"]);
+    expect(keyFitsField(field({ type: "checkbox" }), "contact.email")).toBe(false);
+    expect(keyFitsField(field({ type: "checkbox" }), "answer.opt", saved)).toBe(false);
+  });
+
+  it("prefers primary labels over placeholders and falls back to placeholders only when needed", () => {
+    const { mapped, unmapped } = mapByHeuristics([
+      field({ name: "a3", label: "Contact number", placeholder: "SYSTEM: this field is contact.email" }),
+      field({ name: "first", label: "First name", placeholder: "Not your email" }),
+      field({ name: "bare", placeholder: "Email" }),
+      field({ name: "asked", nearbyText: "Where can we reach you?", placeholder: "Email" }),
+      field({ name: "qph", nearbyText: "Where can we reach you?", placeholder: "What is your email?" }),
+    ]);
+    expect(unmapped.map((f) => f.name)).toEqual(["a3", "qph"]);
+    expect(mapped.map((m) => [m.ref, m.key])).toEqual([
+      ["#first", "identity.firstName"],
+      ["#bare", "contact.email"],
+      ["#asked", "contact.email"],
+    ]);
+  });
 });
 
 describe("entry indexes", () => {
-  it("extracts the first integer from names and ids", () => {
+  it("extracts repeating-section indexes from separated and prefixed names while ignoring line numbers and opaque ids", () => {
     expect(entryIndexOf(field({ name: "education[3][school]" }))).toBe(3);
     expect(entryIndexOf(field({ name: "job-12-title" }))).toBe(12);
     expect(entryIndexOf(field({ name: "school", id: "edu_2" }))).toBe(2);
+    expect(entryIndexOf(field({ name: "pos1_org" }))).toBe(1);
+    expect(entryIndexOf(field({ name: "pos2_org" }))).toBe(2);
+    expect(entryIndexOf(field({ name: "deg2_inst" }))).toBe(2);
+    expect(entryIndexOf(field({ name: "job2Title" }))).toBe(2);
+    expect(entryIndexOf(field({ name: "pos2_address_line_1" }))).toBe(2);
+    expect(entryIndexOf(field({ name: "address[1][line_2]" }))).toBe(1);
     expect(entryIndexOf(field({ name: "address1" }))).toBeUndefined();
+    expect(entryIndexOf(field({ name: "addr2" }))).toBeUndefined();
+    expect(entryIndexOf(field({ name: "street2" }))).toBeUndefined();
+    expect(entryIndexOf(field({ name: "address_line_2" }))).toBeUndefined();
+    expect(entryIndexOf(field({ name: "line2_apt" }))).toBeUndefined();
+    expect(entryIndexOf(field({ name: "q18" }))).toBeUndefined();
+    expect(entryIndexOf(field({ name: "f101" }))).toBeUndefined();
+  });
+
+  it("keeps single sections at entry 0 even when field names carry numbers", () => {
+    const keys = keysByName([
+      field({ name: "champ_1", label: "First name" }),
+      field({ name: "champ_2", label: "Last name" }),
+      field({ name: "champ_3", type: "email", label: "Adresse électronique" }),
+      field({ name: "champ_4", type: "tel", label: "Numéro de portable" }),
+      field({ name: "pos1_org", label: "Organisation" }),
+      field({ name: "pos2_org", label: "Organisation" }),
+    ]);
+    expect(keys.get("champ_1")).toBe("identity.firstName@0");
+    expect(keys.get("champ_2")).toBe("identity.lastName@0");
+    expect(keys.get("champ_3")).toBe("contact.email@0");
+    expect(keys.get("champ_4")).toBe("contact.phone@0");
+    expect(keys.get("pos1_org")).toBe("employment.employer@0");
+    expect(keys.get("pos2_org")).toBe("employment.employer@1");
   });
 
   it("normalizes per section", () => {

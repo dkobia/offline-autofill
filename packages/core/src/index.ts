@@ -21,6 +21,7 @@ export {
   PROFILE_SECTIONS,
   PROFILE_KEYS,
   isProfileKey,
+  isRepeatingKey,
   splitKey,
   sectionSpec,
   fieldSpec,
@@ -103,7 +104,7 @@ export { readValues, collectAnswers, type ReadValue, type CollectedAnswers } fro
 export { assessField, assessText, assessDocumentText, type BlockReason, type BlockVerdict } from "./forms/sensitivity";
 
 export type { FieldMapping, MappingSource } from "./mapping/types";
-export { mapByHeuristics, normalizeEntries, entryIndexOf, keyFitsField, isQuestion, type HeuristicResult } from "./mapping/heuristics";
+export { mapByHeuristics, normalizeEntries, entryIndexOf, keyFitsField, isQuestion, isThirdParty, type HeuristicResult } from "./mapping/heuristics";
 export { buildMappingPrompt, mappingResponseSchema, promptFieldOf, type MappingPrompt, type PromptField } from "./mapping/prompt";
 export { parseMappingResponse, extractJson, MODEL_CONFIDENCE } from "./mapping/parse";
 export { resolveMappings, eligibleFields, type FieldMapper, type MapFieldsOptions, type ResolveOptions, type ResolveResult } from "./mapping/resolve";

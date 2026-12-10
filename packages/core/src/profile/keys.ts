@@ -128,6 +128,10 @@ export function sectionSpec(id: SectionId): SectionSpec {
   return spec;
 }
 
+export function isRepeatingKey(key: ProfileKey): boolean {
+  return sectionSpec(splitKey(key).section).repeating;
+}
+
 export function fieldSpec(key: ProfileKey): FieldSpec {
   const { section, field } = splitKey(key);
   const spec = sectionSpec(section).fields.find((f) => f.id === field);

@@ -4,7 +4,7 @@
 // the vocabulary it was given.
 
 import { isAnswerKey } from "../profile/answers";
-import { PROFILE_KEYS, isProfileKey } from "../profile/keys";
+import { PROFILE_KEYS, isProfileKey, isRepeatingKey } from "../profile/keys";
 import type { FieldMapping } from "./types";
 
 const BUILT_IN_KEYS: ReadonlySet<string> = new Set(PROFILE_KEYS);
@@ -56,10 +56,11 @@ export function parseMappingResponse(text: string, ids: Map<string, string>, key
       continue;
     }
     seen.add(ref);
+    const repeating = isProfileKey(key) && isRepeatingKey(key);
     out.push({
       ref,
       key,
-      entry: typeof entry === "number" && Number.isInteger(entry) && entry >= 0 ? entry : 0,
+      entry: repeating && typeof entry === "number" && Number.isInteger(entry) && entry >= 0 ? entry : 0,
       source: "model",
       confidence: MODEL_CONFIDENCE,
     });

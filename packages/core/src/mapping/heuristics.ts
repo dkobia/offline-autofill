@@ -12,7 +12,7 @@
 import type { CollectedField } from "../forms/collect";
 import { tokenize } from "../forms/sensitivity";
 import { foldQuestion, isAnswerKey, type AnswerSpec, type FillKey } from "../profile/answers";
-import { PROFILE_KEYS, fieldSpec, type ProfileKey, type SectionId } from "../profile/keys";
+import { PROFILE_KEYS, fieldSpec, isRepeatingKey, type ProfileKey, type SectionId } from "../profile/keys";
 import type { FieldMapping } from "./types";
 
 export interface HeuristicResult {
@@ -35,6 +35,10 @@ const TEXTAREA_KEYS: ReadonlySet<ProfileKey> = new Set<ProfileKey>([
  * to heuristic and model mappings alike.
  */
 export function keyFitsField(field: CollectedField, key: FillKey, answers: readonly AnswerSpec[] = []): boolean {
+  // Checkboxes are boolean opt-ins, never profile values or text answers.
+  if (field.type === "checkbox") {
+    return false;
+  }
   if (isAnswerKey(key)) {
     if (field.tag === "textarea") {
       return true;
@@ -53,6 +57,13 @@ export function keyFitsField(field: CollectedField, key: FillKey, answers: reado
 
 /** A section (fieldset legend or heading) that groups a phone number's parts. */
 const PHONE_SECTION = /\b(phone|telephone|mobile|cell)\b/i;
+
+/**
+ * Terms that signal a field asks about someone other than the user.
+ * Checked against labels, section headings, and identifiers - never
+ * placeholder or options, where job titles like "Engineering Manager" appear.
+ */
+const THIRD_PARTY = /\b(emergency|reference|referee|manager|supervisor|guardian|spouse|referral|next of kin)\b/i;
 
 /** The texts a field is named by, each a candidate for a whole-label match. */
 function labelTexts(field: CollectedField): string[] {
@@ -165,8 +176,8 @@ const SECTION_HINTS: [RegExp, SectionId][] = [
   [/\b(address|shipping|billing|residence|home)\b/, "address"],
 ];
 
-function corpusOf(field: CollectedField): string {
-  return [field.label, field.ariaLabel, field.placeholder, field.nearbyText]
+function primaryLabelCorpus(field: CollectedField): string {
+  return [field.label, field.ariaLabel, field.nearbyText]
     .filter((part): part is string => Boolean(part))
     .join(" ")
     .toLowerCase();
@@ -177,6 +188,14 @@ function identifierCorpus(field: CollectedField): string {
     .filter((part): part is string => Boolean(part))
     .map(tokenize)
     .join(" ");
+}
+
+/** Whether the field's own signals or section heading indicate another person's details. */
+export function isThirdParty(field: CollectedField): boolean {
+  const text = [field.label, field.ariaLabel, field.nearbyText, field.sectionText, identifierCorpus(field)]
+    .filter((part): part is string => Boolean(part))
+    .join(" ");
+  return THIRD_PARTY.test(text);
 }
 
 function sectionHint(field: CollectedField): SectionId | undefined {
@@ -210,12 +229,35 @@ function matchText(text: string, field: CollectedField): ProfileKey | undefined 
   return undefined;
 }
 
-/** The first integer in a name or id ("education[1][school]", "job_2_title"). */
+const ENTRY_INDEX_TOKEN = /(?:^|[^a-zA-Z0-9])(?:(\d{1,2})(?=[^a-zA-Z0-9]|$)|([a-zA-Z]{2,})(\d{1,2})(?=[^a-zA-Z0-9]|[A-Z]))/g;
+const LINE_SUFFIX = /(?:^|[^a-zA-Z0-9])line[_-]?$/i;
+
+/**
+ * The first repeating-section index in a name or id: separated
+ * ("education[1][school]", "job_2_title", "edu_2") or attached to a prefix
+ * before a separator or camelCase boundary ("pos2_org", "deg2_inst",
+ * "job2Title"). Trailing line numbers ("address1", "street2",
+ * "address_line_2") and bare sequential ids ("q5", "f101") are ignored.
+ */
 export function entryIndexOf(field: CollectedField): number | undefined {
   for (const source of [field.name, field.id]) {
-    const match = source?.match(/(?:^|[^a-z0-9])(\d{1,2})(?:[^a-z0-9]|$)/i);
-    if (match) {
-      return Number(match[1]);
+    if (!source) {
+      continue;
+    }
+    for (const match of source.matchAll(ENTRY_INDEX_TOKEN)) {
+      const standalone = match[1];
+      if (standalone !== undefined) {
+        const before = source.slice(0, match.index) + source[match.index]!;
+        if (LINE_SUFFIX.test(before)) {
+          continue;
+        }
+        return Number(standalone);
+      }
+      const prefix = match[2]!;
+      if (prefix.toLowerCase().endsWith("line")) {
+        continue;
+      }
+      return Number(match[3]);
     }
   }
   return undefined;
@@ -242,6 +284,12 @@ function mapOne(field: CollectedField, answers: readonly AnswerSpec[]): { key: F
   if (exact && keyFitsField(field, exact.key, answers)) {
     return { key: exact.key, confidence: 0.95 };
   }
+  // Fields asking about another person (emergency contact, referee,
+  // manager, etc.) never take the user's own profile via rules, whatever
+  // the input type or keyword says.
+  if (isThirdParty(field)) {
+    return undefined;
+  }
   // A question-shaped label is left to the model, whatever the input type
   // says ("What is your manager's email?" is an email field, not yours);
   // only the control's own placeholder ("Email" under "Where can we reach
@@ -253,7 +301,12 @@ function mapOne(field: CollectedField, answers: readonly AnswerSpec[]): { key: F
   if (!question && field.type === "tel") {
     return { key: "contact.phone", confidence: 0.9 };
   }
-  const fromLabel = question ? matchText(field.placeholder?.toLowerCase() ?? "", field) : matchText(corpusOf(field), field);
+  // Prefer the field's label, aria label, and nearby prose over its
+  // placeholder so a placeholder cannot override a visible label.
+  const primary = primaryLabelCorpus(field);
+  const labelSource =
+    question || !primary ? (!isQuestion(field.placeholder) ? (field.placeholder?.toLowerCase() ?? "") : "") : primary;
+  const fromLabel = matchText(labelSource, field);
   if (fromLabel && keyFitsField(field, fromLabel)) {
     return { key: fromLabel, confidence: 0.8 };
   }
@@ -305,8 +358,9 @@ export function mapByHeuristics(fields: CollectedField[], answers: readonly Answ
       unmapped.push(field);
       continue;
     }
-    // A saved answer has no entries; a number in the field's name is not one.
-    const index = isAnswerKey(result.key) ? undefined : entryIndexOf(field);
+    // Only repeating sections carry entry indexes; single sections and saved
+    // answers always stay at entry 0, whatever numbers their names hold.
+    const index = !isAnswerKey(result.key) && isRepeatingKey(result.key) ? entryIndexOf(field) : undefined;
     if (index !== undefined) {
       indexed.add(field.ref);
     }
