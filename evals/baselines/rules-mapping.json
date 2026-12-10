@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "suite": "rules-mapping",
+  "targets": {
+    "no-model": {
+      "mode": "none",
+      "metrics": {
+        "completed": 1,
+        "accuracy": 0.6842,
+        "rules-coverage": 0.6139,
+        "rules-precision": 0.8818
+      },
+      "cases": 15,
+      "repeat": 1,
+      "date": "2026-12-10",
+      "commit": "f5aa9c581aed2798cd21aa1df2c44cb4b3f98a3b"
+    }
+  }
+}

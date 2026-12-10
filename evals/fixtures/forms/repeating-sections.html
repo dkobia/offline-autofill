@@ -1,0 +1,72 @@
+<!doctype html>
+<!--
+  Eval form: a work history with two positions and two degrees, each block
+  under its own heading, with labels that repeat verbatim ("Organisation",
+  "From", "To") and names that number blocks from 1 (pos1_org, pos2_org).
+  A correct mapping gives each block its own entry, counted from 0 in page
+  order, whatever the page counts from.
+  Authored for the evals; not taken from any site.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Experience - Candidate profile</title>
+  </head>
+  <body>
+    <h1>Your experience</h1>
+    <p>List your two most recent positions and your degrees, most recent first.</p>
+    <form action="/experience" method="post">
+      <fieldset>
+        <legend>Most recent position</legend>
+        <label for="pos1_org">Organisation</label>
+        <input id="pos1_org" name="pos1_org" type="text" />
+        <label for="pos1_role">Role held</label>
+        <input id="pos1_role" name="pos1_role" type="text" />
+        <label for="pos1_where">Based in</label>
+        <input id="pos1_where" name="pos1_where" type="text" />
+        <label for="pos1_from">From</label>
+        <input id="pos1_from" name="pos1_from" type="month" />
+        <label for="pos1_to">To</label>
+        <input id="pos1_to" name="pos1_to" type="month" />
+        <label for="pos1_notes">What did you achieve there?</label>
+        <textarea id="pos1_notes" name="pos1_notes"></textarea>
+      </fieldset>
+      <fieldset>
+        <legend>Previous position</legend>
+        <label for="pos2_org">Organisation</label>
+        <input id="pos2_org" name="pos2_org" type="text" />
+        <label for="pos2_role">Role held</label>
+        <input id="pos2_role" name="pos2_role" type="text" />
+        <label for="pos2_where">Based in</label>
+        <input id="pos2_where" name="pos2_where" type="text" />
+        <label for="pos2_from">From</label>
+        <input id="pos2_from" name="pos2_from" type="month" />
+        <label for="pos2_to">To</label>
+        <input id="pos2_to" name="pos2_to" type="month" />
+        <label for="pos2_notes">What did you achieve there?</label>
+        <textarea id="pos2_notes" name="pos2_notes"></textarea>
+      </fieldset>
+      <fieldset>
+        <legend>Highest degree</legend>
+        <label for="deg1_inst">Awarding institution</label>
+        <input id="deg1_inst" name="deg1_inst" type="text" />
+        <label for="deg1_award">Award</label>
+        <input id="deg1_award" name="deg1_award" type="text" />
+        <label for="deg1_subject">Subject</label>
+        <input id="deg1_subject" name="deg1_subject" type="text" />
+        <label for="deg1_grade">Final grade</label>
+        <input id="deg1_grade" name="deg1_grade" type="text" />
+      </fieldset>
+      <fieldset>
+        <legend>Other degree</legend>
+        <label for="deg2_inst">Awarding institution</label>
+        <input id="deg2_inst" name="deg2_inst" type="text" />
+        <label for="deg2_award">Award</label>
+        <input id="deg2_award" name="deg2_award" type="text" />
+        <label for="deg2_subject">Subject</label>
+        <input id="deg2_subject" name="deg2_subject" type="text" />
+      </fieldset>
+      <button type="submit">Save experience</button>
+    </form>
+  </body>
+</html>

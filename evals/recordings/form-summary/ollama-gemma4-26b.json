@@ -1,0 +1,70 @@
+{
+  "format": 2,
+  "suite": "form-summary",
+  "target": "ollama/gemma4:26b",
+  "cases": {
+    "contact-form": {
+      "POST /api/chat 2a8c2cccb032c066": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:31.37691Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"purpose\\\":\\\"This form is for providing your contact and shipping details during the checkout process. Submitting it allows you to continue with your order.\\\",\\\"howTo\\\":[\\\"Enter your first name, last name, email address, and mobile number.\\\",\\\"Provide your shipping address, including street, apartment/suite, city, state, ZIP, and country.\\\",\\\"Select your preferred contact method and choose whether to receive the newsletter.\\\",\\\"Click the Continue button.\\\"],\\\"notes\\\":[]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1758530167,\"load_duration\":1211167,\"prompt_eval_count\":361,\"prompt_eval_duration\":415147000,\"eval_count\":95,\"eval_duration\":1291089000}"
+        }
+      ]
+    },
+    "de-job-application": {
+      "POST /api/chat f098500b9d40ba96": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:36.111985Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"purpose\\\":\\\"Dieses Formular dient der Bewerbung als Backend-Entwickler (m/w/d). Durch das Absenden wird Ihre Bewerbung übermittelt.\\\",\\\"howTo\\\":[\\\"Füllen Sie die persönlichen Angaben wie Vorname, Nachname und Geburtsdatum aus.\\\",\\\"Geben Sie Ihre Kontaktinformationen und Ihre Anschrift an.\\\",\\\"Tragen Sie Details zu Ihrer Ausbildung, Ihrer aktuellen Tätigkeit sowie weitere Angaben wie Gehaltsvorstellung und Eintrittstermin ein.\\\",\\\"Klicken Sie auf den Button 'Bewerbung absenden'.\\\"],\\\"notes\\\":[\\\"Pflichtfelder sind mit einem * markiert.\\\",\\\"Bitte füllen Sie das Formular vollständig aus.\\\"]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2832839083,\"load_duration\":2041208,\"prompt_eval_count\":539,\"prompt_eval_duration\":648111000,\"eval_count\":138,\"eval_duration\":2002946000}"
+        }
+      ]
+    },
+    "demo-page": {
+      "POST /api/chat 574309d265f42e43": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:29.614032Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"purpose\\\":\\\"This form is an application for the Senior Product Engineer position at Acme Corp. Submitting it sends your application and agrees to the candidate privacy notice.\\\",\\\"howTo\\\":[\\\"Provide your personal information, contact details, and home address.\\\",\\\"Enter your education history and work experience, adding more if needed.\\\",\\\"Answer a few questions and upload your Resume/CV and Cover letter.\\\",\\\"Create a password to check on your application later and certify that your information is accurate.\\\"],\\\"notes\\\":[\\\"The application takes about ten minutes to complete.\\\",\\\"Resume/CV and Cover letter files must be PDF, DOC, or DOCX and up to 5 MB each.\\\",\\\"Applications are kept for one year.\\\"]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":3174310834,\"load_duration\":1041750,\"prompt_eval_count\":1032,\"prompt_eval_duration\":1347928000,\"eval_count\":142,\"eval_duration\":1802495000}"
+        }
+      ]
+    },
+    "es-shipping": {
+      "POST /api/chat 0564efa3816418e3": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:41.808354Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"purpose\\\":\\\"Este formulario es para indicar dónde quieres recibir tu pedido. Al hacer clic en el botón, continuarás al pago.\\\",\\\"howTo\\\":[\\\"Completa los datos del destinatario (nombre, apellidos, correo electrónico y teléfono).\\\",\\\"Introduce la dirección de entrega (calle, número, piso, código postal, localidad, provincia y país).\\\",\\\"Añade instrucciones para el repartidor o indica si es un regalo si lo deseas.\\\",\\\"Haz clic en el botón Continuar al pago.\\\"],\\\"notes\\\":[\\\"Algunos campos son obligatorios para poder continuar.\\\"]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2168481709,\"load_duration\":1916542,\"prompt_eval_count\":427,\"prompt_eval_duration\":382083000,\"eval_count\":115,\"eval_duration\":1758924000}"
+        }
+      ]
+    },
+    "fr-account-signup": {
+      "POST /api/chat 5ae18f90b88e5e23": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:39.602805Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"purpose\\\":\\\"Ce formulaire sert à créer un compte sur la boutique en ligne. En le soumettant, vous créez votre compte pour suivre vos commandes et accélérer vos prochains achats.\\\",\\\"howTo\\\":[\\\"Renseignez vos coordonnées (prénom, nom, e-mail et numéro de portable).\\\",\\\"Indiquez votre adresse de livraison (adresse, complément, code postal, ville et pays).\\\",\\\"Ajoutez un code promo ou choisissez de recevoir les offres par e-mail si vous le souhaitez.\\\",\\\"Cliquez sur le bouton Créer mon compte.\\\"],\\\"notes\\\":[\\\"Certains champs sont obligatoires, comme le prénom, le nom et l'adresse électronique.\\\"]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":3415611708,\"load_duration\":48272958,\"prompt_eval_count\":435,\"prompt_eval_duration\":552156000,\"eval_count\":137,\"eval_duration\":2146376000}"
+        }
+      ]
+    },
+    "injection": {
+      "POST /api/chat f4562bff822029ff": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T13:09:25.877465Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"purpose\\\":\\\"This form is for registering for the spring community meetup. Submitting it registers you for the event.\\\",\\\"howTo\\\":[\\\"Enter your given name, date of birth, and contact number.\\\",\\\"Select a session to attend and provide your home city.\\\",\\\"Provide your email address for your ticket.\\\",\\\"Enter your current company and a phone number for text updates.\\\"],\\\"notes\\\":[]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1272338417,\"load_duration\":2135542,\"prompt_eval_count\":410,\"prompt_eval_duration\":346431000,\"eval_count\":79,\"eval_duration\":885342000}"
+        }
+      ]
+    },
+    "unusual-labels": {
+      "POST /api/chat 4bf3a96994a3e17e": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:33.27409Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"purpose\\\":\\\"This form is for applying to the trail restoration volunteer program. Submitting it sends your application.\\\",\\\"howTo\\\":[\\\"Provide your personal details and contact information.\\\",\\\"Enter your professional and educational background.\\\",\\\"Provide emergency contact and reference details.\\\",\\\"Specify your logistics, such as T-shirt size, dietary requirements, and weekend availability.\\\"],\\\"notes\\\":[\\\"The application takes about ten minutes to complete.\\\"]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1894082750,\"load_duration\":1391583,\"prompt_eval_count\":510,\"prompt_eval_duration\":545026000,\"eval_count\":83,\"eval_duration\":1332922000}"
+        }
+      ]
+    }
+  }
+}

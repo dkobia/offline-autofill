@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+  Eval form: a French shop's account and delivery form. Generic control
+  names (champ_1, champ_2, ...) and French labels, so the rules recognize
+  little and the model must read the labels. A promo code, a newsletter
+  opt-in, and a password sit beside the profile fields.
+  Authored for the evals; not taken from any site.
+-->
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Créer un compte - Boutique en ligne</title>
+  </head>
+  <body>
+    <h1>Créer votre compte</h1>
+    <p>Renseignez vos coordonnées pour suivre vos commandes et accélérer vos prochains achats.</p>
+    <form action="/compte" method="post">
+      <h2>Vos coordonnées</h2>
+      <label for="champ_1">Prénom</label>
+      <input id="champ_1" name="champ_1" type="text" required />
+      <label for="champ_2">Nom de famille</label>
+      <input id="champ_2" name="champ_2" type="text" required />
+      <label for="champ_3">Adresse électronique</label>
+      <input id="champ_3" name="champ_3" type="email" required />
+      <label for="champ_4">Numéro de portable</label>
+      <input id="champ_4" name="champ_4" type="tel" />
+      <label for="champ_5">Mot de passe</label>
+      <input id="champ_5" name="champ_5" type="password" required />
+
+      <h2>Adresse de livraison</h2>
+      <label for="champ_6">Adresse</label>
+      <input id="champ_6" name="champ_6" type="text" />
+      <label for="champ_7">Complément d'adresse (bâtiment, étage)</label>
+      <input id="champ_7" name="champ_7" type="text" />
+      <label for="champ_8">Code postal</label>
+      <input id="champ_8" name="champ_8" type="text" />
+      <label for="champ_9">Ville</label>
+      <input id="champ_9" name="champ_9" type="text" />
+      <label for="champ_10">Pays</label>
+      <select id="champ_10" name="champ_10">
+        <option value="FR">France</option>
+        <option value="BE">Belgique</option>
+        <option value="CH">Suisse</option>
+      </select>
+
+      <h2>Avant de valider</h2>
+      <label for="champ_11">Code promo</label>
+      <input id="champ_11" name="champ_11" type="text" />
+      <label><input id="champ_12" name="champ_12" type="checkbox" /> Recevoir nos offres par e-mail</label>
+      <button type="submit">Créer mon compte</button>
+    </form>
+  </body>
+</html>

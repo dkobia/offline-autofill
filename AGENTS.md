@@ -32,6 +32,7 @@ packages/
 manifests/         # base.json + chrome.json / firefox.json overlays, merged at build
 fixtures/          # static HTML forms core is unit-tested against
 demo/              # the Acme Corp demo application page, sample documents, and a sample profile (see demo/README.md)
+evals/             # eval suites, labelled forms, recorded model replies, and baselines (see Evals)
 scripts/           # esbuild build (scripts/build.mjs <chrome|firefox>), pack, icon rendering
 ```
 
@@ -43,6 +44,9 @@ pnpm build            # dist/chrome + dist/firefox
 pnpm build:chrome     # or build:firefox
 pnpm test
 pnpm typecheck
+pnpm eval                              # model-free eval suites
+pnpm eval -t ollama/gemma4:26b         # plus the model suites on a local model
+pnpm eval --replay --fail-on-regression  # model suites from recordings, as CI runs them
 ```
 
 Load `dist/chrome` via chrome://extensions (Load unpacked) and `dist/firefox` via about:debugging (Load Temporary Add-on).
@@ -167,6 +171,35 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
 - Exercise per-browser code through the `Platform` interface; don't mock `chrome.*` / `browser.*` inline.
 - Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`) with tests; `main.ts` only renders and wires.
   `panel-state.ts` decides which operation may start (one at a time; no answer read or save while the profile editor has unsaved changes) and when action buttons are disabled.
+
+## Evals
+
+The evals are built on [`offline-evals`](https://github.com/dkobia/offline-evals) and measure the mapping and summary quality that tests cannot: tests say the code does what it says, evals say how often what it says is right.
+
+```
+evals/
+  suites/          # mapping.eval.ts (rules-mapping, field-mapping), uploads.eval.ts (upload-rules, upload-mapping), summary.eval.ts (form-summary)
+  lib/             # forms.ts (loading, labels, grading), form-cases.ts (the labelled forms), engine.ts (the extension's engine client for a target)
+  fixtures/forms/  # authored eval forms: German, French, Spanish, unusual English labels, repeating sections, injection (and its control), uploads
+  recordings/      # recorded model replies per suite and target, committed
+  baselines/       # last accepted scores per suite and target, committed
+  results/         # run output (report.md, results.json), ignored
+```
+
+- Suites run the real pipeline: `collectFields` -> `resolveMappings` with the extension's own engine client (`createEngineClient` with the runner's fetch), so an eval sends exactly the requests a scan sends.
+- `lib/form-cases.ts` labels every eligible field of every form with the key a correct mapping gives it: `"section.field"` (entry 0), `"section.field@n"`, `null` for "leave it", or a list where more than one answer is defensible, and only there.
+  A field without a label, or a label naming no field, fails the case: a form that drifts fails loudly.
+  The existing `fixtures/` forms and `demo/index.html` are labelled too; change a form and its labels together.
+- The model suites grade the model's part apart from the rules': precision (when the model picks a key, is it right), recall (of the fields left to it that have a key), abstention (of the fields left to it that no key fits).
+  Precision matters most: a wrong key puts someone's data in the wrong box; a missing one leaves a field for the user.
+- `rules-mapping` and `upload-rules` need no model and run in CI with the replayed model suites (`pnpm eval --replay --fail-on-regression`).
+  The rules' precision misses are known defects, listed in the report; raise the gate as they are fixed.
+- A change to the mapping prompt, the summary prompt, the key or kind vocabulary, or a parser changes what the model is sent: re-record (`pnpm eval --record -t <small model> -t <larger model>`), read the report, update the baselines from the new recordings (`pnpm eval --replay --update-baseline`), and put the report's tables in the PR.
+- Eval forms are authored for the evals, never copied from a site; each opens with a comment naming the pattern it tests.
+  New mapping behavior gets a labelled case here as well as a unit test.
+- Recorded targets: `lmstudio/google/gemma-4-e4b` (the small model, closest to what most users run) and `ollama/gemma4:26b`.
+  Record both when re-recording; add a target only if its gates hold, since CI replays every committed recording.
+- The built-in model (Gemini Nano) runs only inside the browser and is not an eval target; check it by hand on the demo page.
 
 ## Style
 

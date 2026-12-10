@@ -1,0 +1,18 @@
+{
+  "format": 2,
+  "suite": "upload-mapping",
+  "target": "ollama/gemma4:26b",
+  "cases": {
+    "ats-application": {},
+    "demo-page": {},
+    "uploads": {
+      "POST /api/chat be3f4e09f90577ee": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:44.187474Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"upload\\\":\\\"u1\\\",\\\"kind\\\":\\\"resume\\\"},{\\\"upload\\\":\\\"u2\\\",\\\"kind\\\":\\\"coverLetter\\\"},{\\\"upload\\\":\\\"u3\\\",\\\"kind\\\":\\\"resume\\\"},{\\\"upload\\\":\\\"u4\\\",\\\"kind\\\":\\\"writingSample\\\"},{\\\"upload\\\":\\\"u5\\\",\\\"kind\\\":\\\"certificate\\\"}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":976044667,\"load_duration\":1820708,\"prompt_eval_count\":343,\"prompt_eval_duration\":351192000,\"eval_count\":52,\"eval_duration\":498725000}"
+        }
+      ]
+    }
+  }
+}

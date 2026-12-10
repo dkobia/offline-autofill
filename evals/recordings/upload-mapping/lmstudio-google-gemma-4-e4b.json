@@ -1,0 +1,18 @@
+{
+  "format": 2,
+  "suite": "upload-mapping",
+  "target": "lmstudio/google/gemma-4-e4b",
+  "cases": {
+    "ats-application": {},
+    "demo-page": {},
+    "uploads": {
+      "POST /v1/chat/completions 84f1494d36f31128": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-nipotrjumjj4r5y51nhswi\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901147,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"upload\\\": \\\"u1\\\", \\\"kind\\\": \\\"resume\\\"}, {\\\"upload\\\": \\\"u2\\\", \\\"kind\\\": \\\"coverLetter\\\"}, {\\\"upload\\\": \\\"u3\\\", \\\"kind\\\": \\\"resume\\\"}, {\\\"upload\\\": \\\"u4\\\", \\\"kind\\\": \\\"writingSample\\\"}, {\\\"upload\\\": \\\"u5\\\", \\\"kind\\\": \\\"certificate\\\"}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 339,\n    \"completion_tokens\": 73,\n    \"total_tokens\": 412,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    }
+  }
+}

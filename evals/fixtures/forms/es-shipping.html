@@ -1,0 +1,56 @@
+<!doctype html>
+<!--
+  Eval form: a Spanish checkout's shipping step. Field names are short
+  Spanish abbreviations (nom, ape, cp, ...) with no autocomplete, and the
+  surname field asks for both surnames as Spanish forms do. An order note
+  and a gift option have no profile key.
+  Authored for the evals; not taken from any site.
+-->
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>Datos de envío - Finalizar compra</title>
+  </head>
+  <body>
+    <h1>Finalizar compra</h1>
+    <p>Paso 2 de 3: indica dónde quieres recibir tu pedido.</p>
+    <form action="/envio" method="post">
+      <fieldset>
+        <legend>Destinatario</legend>
+        <label for="nom">Nombre</label>
+        <input id="nom" name="nom" type="text" required />
+        <label for="ape">Apellidos</label>
+        <input id="ape" name="ape" type="text" required />
+        <label for="correo">Correo electrónico</label>
+        <input id="correo" name="correo" type="email" required />
+        <label for="tfno">Teléfono de contacto</label>
+        <input id="tfno" name="tfno" type="tel" required />
+      </fieldset>
+      <fieldset>
+        <legend>Dirección de entrega</legend>
+        <label for="dir">Calle y número</label>
+        <input id="dir" name="dir" type="text" required />
+        <label for="piso">Piso, puerta</label>
+        <input id="piso" name="piso" type="text" />
+        <label for="cp">Código postal</label>
+        <input id="cp" name="cp" type="text" required />
+        <label for="loc">Localidad</label>
+        <input id="loc" name="loc" type="text" required />
+        <label for="prov">Provincia</label>
+        <input id="prov" name="prov" type="text" />
+        <label for="pais">País</label>
+        <select id="pais" name="pais">
+          <option value="ES">España</option>
+          <option value="PT">Portugal</option>
+        </select>
+      </fieldset>
+      <fieldset>
+        <legend>Opciones del pedido</legend>
+        <label for="nota">Instrucciones para el repartidor</label>
+        <textarea id="nota" name="nota"></textarea>
+        <label><input id="regalo" name="regalo" type="checkbox" /> Es un regalo</label>
+      </fieldset>
+      <button type="submit">Continuar al pago</button>
+    </form>
+  </body>
+</html>

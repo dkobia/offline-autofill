@@ -168,6 +168,7 @@ packages/
   shared/          # protocol types only
 manifests/         # base.json + chrome.json / firefox.json overlays, merged at build
 fixtures/          # static HTML forms core is unit-tested against
+evals/             # how well the rules and local models map fields, uploads, and describe forms
 scripts/           # esbuild-based build
 ```
 
@@ -180,7 +181,16 @@ pnpm build:chrome
 pnpm build:firefox
 pnpm test
 pnpm typecheck
+pnpm eval                              # rules-only evals
+pnpm eval -t ollama/gemma4:26b         # also the model evals, on a local model
+pnpm eval --replay                     # the model evals from recorded replies, no model needed
 ```
+
+## Evals
+
+The evals measure how often a field gets the right profile key, by the rules alone and with a local model.
+They run on labelled forms in four languages, including traps: an emergency contact's name, a referee's email, a page that tries to instruct the model.
+See [AGENTS.md](AGENTS.md#evals) for the suites and their gates.
 
 ## Related
 
