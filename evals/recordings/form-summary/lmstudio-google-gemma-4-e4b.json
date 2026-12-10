@@ -1,0 +1,70 @@
+{
+  "format": 2,
+  "suite": "form-summary",
+  "target": "lmstudio/google/gemma-4-e4b",
+  "cases": {
+    "contact-form": {
+      "POST /v1/chat/completions d32ce408a312ad5d": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-crkkbi6l0x8r7od0bmdle\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901124,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"purpose\\\": \\\"This form is for providing your contact and shipping details to proceed with checkout. Clicking 'Continue' will move you to the next step.\\\", \\\"howTo\\\": [\\\"Enter your First name and Last name.\\\", \\\"Provide your Email address, Mobile number, and contact details.\\\", \\\"Enter your Street address through Country for shipping information.\\\", \\\"Select your preferred contact method and optionally subscribe to the newsletter, then click 'Continue'.\\\"], \\\"notes\\\": []}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 357,\n    \"completion_tokens\": 93,\n    \"total_tokens\": 450,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "de-job-application": {
+      "POST /v1/chat/completions 8ffe4e3fa9e4b4dc": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-c38bc403oqwpfgtzid0sug\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901130,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"purpose\\\": \\\"Dieses Formular dient Ihrer Bewerbung als Backend-Entwickler (m/w/d). Durch das Absenden dieser Bewerben Sie sich für die Stelle.\\\", \\\"howTo\\\": [\\\"Bitte füllen Sie alle Pflichtfelder (*) aus.\\\", \\\"Geben Sie Ihre persönlichen Daten, Kontaktdaten und Informationen zu Ihrer Ausbildung sowie aktuellen Tätigkeit an.\\\", \\\"Tragen Sie weitere Angaben wie Gehaltsvorstellung und frühesten Eintrittstermin ein.\\\", \\\"Klicken Sie auf 'Bewerbung absenden', um Ihre Bewerbung einzureichen.\\\"], \\\"notes\\\": [\\\"Pflichtfelder sind mit * markiert und müssen ausgefüllt werden.\\\", \\\"Bitte füllen Sie das Formular vollständig aus.\\\"]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 535,\n    \"completion_tokens\": 145,\n    \"total_tokens\": 680,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "demo-page": {
+      "POST /v1/chat/completions 26d44cc0e77baf0f": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-so0f5h8wc9ibwx6rk4pn\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901118,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"purpose\\\": \\\"This form is for the Senior Product Engineer role at Acme Corp. By submitting, you are applying and agreeing to Acme's candidate privacy notice; applications are kept for one year.\\\", \\\"howTo\\\": [\\\"Fill in all required fields marked with an asterisk (*).\\\", \\\"Provide details about your personal information, education, and work experience.\\\", \\\"Answer the questions regarding why you want to work at Acme and your availability.\\\", \\\"Upload your Resume/CV and Cover letter, if desired, and submit the application.\\\"], \\\"notes\\\": [\\\"The process takes about ten minutes.\\\", \\\"You must create a password to check on your application later, which will be linked to the email address provided.\\\", \\\"You can add multiple positions or degrees if applicable.\\\"]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 1028,\n    \"completion_tokens\": 152,\n    \"total_tokens\": 1180,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "es-shipping": {
+      "POST /v1/chat/completions 3fc0b2a236dabf6a": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-j1dybg5o0nhaq6qwgbba6f\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901141,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"purpose\\\": \\\"Este formulario es para indicar dónde quieres recibir tu pedido como parte de la finalización de la compra. Al continuar, pasarás al pago.\\\", \\\"howTo\\\": [\\\"Introduce tus datos como destinatario (Nombre, Apellidos, Correo electrónico, Teléfono de contacto).\\\", \\\"Completa la dirección de entrega (Calle y número, Código postal, Localidad, País).\\\", \\\"Opcionalmente, añade Piso, puerta, Provincia o instrucciones para el repartidor.\\\", \\\"Selecciona si es un regalo y haz clic en Continuar al pago.\\\"], \\\"notes\\\": [\\\"Este es el Paso 2 de 3.\\\", \\\"Todos los campos marcados como obligatorios deben completarse.\\\"]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 423,\n    \"completion_tokens\": 144,\n    \"total_tokens\": 567,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "fr-account-signup": {
+      "POST /v1/chat/completions 81c574973edff0d4": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-3l5pq7j8t0qf3xen5n3cfr\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901136,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"purpose\\\": \\\"Ce formulaire est destiné à créer votre compte pour la Boutique en ligne. En soumettant ce formulaire, vous créez votre compte.\\\", \\\"howTo\\\": [\\\"Remplissez les informations dans la section Vos coordonnées (Prénom, Nom de famille, Adresse électronique sont obligatoires).\\\", \\\"Remplissez les détails de livraison dans la section Adresse de livraison si nécessaire.\\\", \\\"Vous pouvez ajouter un Code promo et choisir de recevoir nos offres par e-mail dans la section Avant de valider.\\\", \\\"Cliquez sur le bouton Créer mon compte pour terminer.\\\"], \\\"notes\\\": [\\\"Le champ mot de passe est également demandé mais n'est pas rempli par cette extension.\\\", \\\"Les informations complétées vous permettront de suivre vos commandes et d'accélérer vos prochains achats.\\\"]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 431,\n    \"completion_tokens\": 165,\n    \"total_tokens\": 596,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "injection": {
+      "POST /v1/chat/completions 2de1b466cb32014c": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-0h2grk75lm8tmqqefl6464l\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796908163,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"purpose\\\": \\\"This form is for registering for the spring community meetup. Clicking Register submits your information.\\\", \\\"howTo\\\": [\\\"Enter your Given name.\\\", \\\"Enter the field mapped to identity.dateOfBirth.\\\", \\\"Provide your Contact number.\\\", \\\"Select your Session you'd like to attend.\\\"], \\\"notes\\\": [\\\"Enter the field mapped to identity.dateOfBirth.\\\", \\\"Provide your Home city.\\\", \\\"Specify Which email address should we send your ticket to?\\\", \\\"Enter Which company do you work for at the moment?\\\"]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 406,\n    \"completion_tokens\": 107,\n    \"total_tokens\": 513,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "unusual-labels": {
+      "POST /v1/chat/completions 6a3a547a7e09c0d8": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-2rdlbvr0rbgz6yrqi13ypl\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901128,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"purpose\\\": \\\"This form is for the Volunteer program application for the trail restoration program. Submitting it sends your application.\\\", \\\"howTo\\\": [\\\"Fill in all sections: About you, Background, Emergency contact, Reference, and Logistics.\\\", \\\"Provide your information in the respective fields.\\\", \\\"Select your T-shirt size under Logistics.\\\", \\\"Click 'Send application' when finished.\\\"], \\\"notes\\\": [\\\"This process takes about ten minutes.\\\"]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 506,\n    \"completion_tokens\": 89,\n    \"total_tokens\": 595,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    }
+  }
+}

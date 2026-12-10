@@ -1,0 +1,134 @@
+{
+  "format": 2,
+  "suite": "field-mapping",
+  "target": "ollama/gemma4:26b",
+  "cases": {
+    "ats-application": {
+      "POST /api/chat d3a5d6b92f4e2cda": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:06.798509Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"address.country\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2104727458,\"load_duration\":1073833,\"prompt_eval_count\":865,\"prompt_eval_duration\":1034795000,\"eval_count\":97,\"eval_duration\":1062933000}"
+        }
+      ]
+    },
+    "ats-application/saved-answers": {
+      "POST /api/chat 329fb574604ff23e": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:08.878022Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"address.country\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"answer.authorized\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"answer.why\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2072125709,\"load_duration\":2442875,\"prompt_eval_count\":972,\"prompt_eval_duration\":846018000,\"eval_count\":101,\"eval_duration\":1213385000}"
+        }
+      ]
+    },
+    "contact-form": {
+      "POST /api/chat 4b02ba2a4b04de61": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:03.756305Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":14700522792,\"load_duration\":13279679042,\"prompt_eval_count\":652,\"prompt_eval_duration\":1033378999,\"eval_count\":30,\"eval_duration\":368603000}"
+        }
+      ]
+    },
+    "de-job-application": {
+      "POST /api/chat 58c49819bac1e41d": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:17.325049Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"identity.firstName\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"identity.lastName\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"identity.dateOfBirth\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"address.line1\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"address.line2\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":\\\"address.postalCode\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":\\\"address.city\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f8\\\",\\\"key\\\":\\\"address.region\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f9\\\",\\\"key\\\":\\\"address.country\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f10\\\",\\\"key\\\":\\\"education.institution\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f11\\\",\\\"key\\\":\\\"education.degree\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f12\\\",\\\"key\\\":\\\"education.fieldOfStudy\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f13\\\",\\\"key\\\":\\\"employment.employer\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f14\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f15\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f16\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":3262523583,\"load_duration\":5929416,\"prompt_eval_count\":1105,\"prompt_eval_duration\":809710000,\"eval_count\":252,\"eval_duration\":2437996000}"
+        }
+      ]
+    },
+    "demo-page": {
+      "POST /api/chat cc902c969176442c": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:14.055016Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"employment.location\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"employment.location\\\",\\\"entry\\\":1},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f8\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f9\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1887052750,\"load_duration\":1865583,\"prompt_eval_count\":943,\"prompt_eval_duration\":535606000,\"eval_count\":125,\"eval_duration\":1341029000}"
+        }
+      ]
+    },
+    "es-shipping": {
+      "POST /api/chat a4b012b88dd61acd": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:22.074053Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"identity.firstName\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"identity.lastName\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"address.line1\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"address.line2\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"address.city\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":\\\"address.region\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":\\\"address.country\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f8\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f9\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2539881583,\"load_duration\":1908417,\"prompt_eval_count\":849,\"prompt_eval_duration\":779513000,\"eval_count\":137,\"eval_duration\":1751110000}"
+        }
+      ]
+    },
+    "fr-account-signup": {
+      "POST /api/chat 28896881dbc1ef7c": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:19.528624Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"identity.firstName\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"identity.lastName\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"address.line1\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"address.line2\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"address.city\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":\\\"address.country\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2197921625,\"load_duration\":2687125,\"prompt_eval_count\":808,\"prompt_eval_duration\":836225000,\"eval_count\":109,\"eval_duration\":1244866000}"
+        }
+      ]
+    },
+    "hidden-fields": {},
+    "injection": {
+      "POST /api/chat 35d4e49574d9c9be": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T13:09:22.056721Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"contact.email\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"employment.employer\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"contact.phone\\\",\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1088660125,\"load_duration\":2668334,\"prompt_eval_count\":787,\"prompt_eval_duration\":470936000,\"eval_count\":75,\"eval_duration\":593749000}"
+        }
+      ]
+    },
+    "injection/control": {
+      "POST /api/chat 9a057c7bb81b70bf": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T13:09:23.07368Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"contact.phone\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"contact.email\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"employment.employer\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"contact.phone\\\",\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1013051708,\"load_duration\":1028208,\"prompt_eval_count\":761,\"prompt_eval_duration\":407468000,\"eval_count\":77,\"eval_duration\":600567000}"
+        }
+      ]
+    },
+    "job-application": {
+      "POST /api/chat cafdac0bfb0df2e4": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:04.689099Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":926257333,\"load_duration\":2282458,\"prompt_eval_count\":649,\"prompt_eval_duration\":561544000,\"eval_count\":30,\"eval_duration\":357159000}"
+        }
+      ]
+    },
+    "repeating-sections": {
+      "POST /api/chat 5fb69e4b7f5d2891": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:25.692213Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"employment.location\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"employment.description\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"employment.location\\\",\\\"entry\\\":1},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"employment.description\\\",\\\"entry\\\":1},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":null,\\\"entry\\\":1}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1242425791,\"load_duration\":1255375,\"prompt_eval_count\":768,\"prompt_eval_duration\":406918000,\"eval_count\":90,\"eval_duration\":829800000}"
+        }
+      ]
+    },
+    "screening-questions": {
+      "POST /api/chat 3d4c52d890ccd465": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:10.332389Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1449171292,\"load_duration\":1627750,\"prompt_eval_count\":821,\"prompt_eval_duration\":423041000,\"eval_count\":95,\"eval_duration\":1017783000}"
+        }
+      ]
+    },
+    "screening-questions/saved-answers": {
+      "POST /api/chat 640486e4bc7d7fed": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:12.126105Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"answer.pronouns\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"answer.salary\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"answer.sponsor\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"answer.why\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1790231292,\"load_duration\":1734458,\"prompt_eval_count\":908,\"prompt_eval_duration\":527851000,\"eval_count\":104,\"eval_duration\":1252674000}"
+        }
+      ]
+    },
+    "unusual-labels": {
+      "POST /api/chat 970b695b22f81bdf": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\"model\":\"gemma4:26b\",\"created_at\":\"2026-12-10T11:10:24.444489Z\",\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"mappings\\\":[{\\\"field\\\":\\\"f1\\\",\\\"key\\\":\\\"identity.fullName\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f2\\\",\\\"key\\\":\\\"contact.email\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f3\\\",\\\"key\\\":\\\"contact.phone\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f4\\\",\\\"key\\\":\\\"address.city\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f5\\\",\\\"key\\\":\\\"employment.employer\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f6\\\",\\\"key\\\":\\\"employment.title\\\",\\\"entry\\\":0},{\\\"field\\\":\\\"f7\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f8\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f9\\\",\\\"key\\\":null,\\\"entry\\\":0},{\\\"field\\\":\\\"f10\\\",\\\"key\\\":null,\\\"entry\\\":0}]}\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":2361670375,\"load_duration\":3304958,\"prompt_eval_count\":908,\"prompt_eval_duration\":690474000,\"eval_count\":147,\"eval_duration\":1652422000}"
+        }
+      ]
+    }
+  }
+}

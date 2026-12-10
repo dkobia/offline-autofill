@@ -1,0 +1,42 @@
+<!doctype html>
+<!--
+  Eval form: file inputs only, labelled the many ways pages ask for
+  documents: paraphrases, sentences, other languages, and one identity
+  document that must be refused before any model sees it. Each input has
+  a name, so the expectations can refer to it.
+  Authored for the evals; not taken from any site.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Supporting documents</title>
+  </head>
+  <body>
+    <h1>Supporting documents</h1>
+    <form action="/documents" method="post" enctype="multipart/form-data">
+      <label for="u1">Lebenslauf (PDF)</label>
+      <input id="u1" name="u1" type="file" accept=".pdf" />
+      <label for="u2">Anschreiben</label>
+      <input id="u2" name="u2" type="file" />
+      <label for="u3">Please attach a recent CV so the hiring team can review your experience</label>
+      <input id="u3" name="u3" type="file" />
+      <label for="u4">Copy of your academic record</label>
+      <input id="u4" name="u4" type="file" />
+      <label for="u5">Samples of your writing</label>
+      <input id="u5" name="u5" type="file" multiple />
+      <label for="u6">Letter of recommendation</label>
+      <input id="u6" name="u6" type="file" />
+      <label for="u7">Headshot for your speaker profile</label>
+      <input id="u7" name="u7" type="file" accept="image/*" />
+      <label for="u8">Portfolio de projets</label>
+      <input id="u8" name="u8" type="file" />
+      <label for="u9">Certificado de idiomas</label>
+      <input id="u9" name="u9" type="file" />
+      <label for="u10">Passport scan</label>
+      <input id="u10" name="u10" type="file" />
+      <label for="u11">Proof of address, such as a recent utility bill</label>
+      <input id="u11" name="u11" type="file" />
+      <button type="submit">Upload</button>
+    </form>
+  </body>
+</html>

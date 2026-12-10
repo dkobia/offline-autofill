@@ -1,0 +1,134 @@
+{
+  "format": 2,
+  "suite": "field-mapping",
+  "target": "lmstudio/google/gemma-4-e4b",
+  "cases": {
+    "ats-application": {
+      "POST /v1/chat/completions 828ece430c4feedc": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-qxf2dkfywtrjd2zdjk978j\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901079,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": null}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 861,\n    \"completion_tokens\": 88,\n    \"total_tokens\": 949,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "ats-application/saved-answers": {
+      "POST /v1/chat/completions c916fdae31db424f": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-w9ihovkmg1d4ldhr114oc4\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901081,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"contact.email\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"answer.authorized\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"address.region\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": null, \\\"entry\\\": 0}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"answer.why\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": null, \\\"entry\\\": 0}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": null, \\\"entry\\\": 0}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 968,\n    \"completion_tokens\": 142,\n    \"total_tokens\": 1110,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "contact-form": {
+      "POST /v1/chat/completions 6861a4864eee7256": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-k4d8z9u93klz8acmkrl97n\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901075,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"contact.email\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": null, \\\"entry\\\": 0}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 648,\n    \"completion_tokens\": 43,\n    \"total_tokens\": 691,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "de-job-application": {
+      "POST /v1/chat/completions 6412e26083f0e6c6": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-xb751uz9z0be232kl6zv6q\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901092,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"identity.firstName\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"identity.lastName\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"identity.dateOfBirth\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"address.line1\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"address.line2\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": \\\"address.postalCode\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": \\\"address.city\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f8\\\", \\\"key\\\": \\\"address.region\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f9\\\", \\\"key\\\": \\\"address.country\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f10\\\", \\\"key\\\": \\\"education.institution\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f11\\\", \\\"key\\\": \\\"education.degree\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f12\\\", \\\"key\\\": \\\"education.fieldOfStudy\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f13\\\", \\\"key\\\": \\\"employment.employer\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f14\\\", \\\"key\\\": null, \\\"entry\\\": 0}, {\\\"field\\\": \\\"f15\\\", \\\"key\\\": null, \\\"entry\\\": 0}, {\\\"field\\\": \\\"f16\\\", \\\"key\\\": null, \\\"entry\\\": 0}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 1101,\n    \"completion_tokens\": 345,\n    \"total_tokens\": 1446,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "demo-page": {
+      "POST /v1/chat/completions 5f8aa5452f857cf7": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-ns13gj6x5eby2x1mhjh2cb\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901089,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"employment.location\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"employment.location\\\", \\\"entry\\\": 1}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f8\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f9\\\", \\\"key\\\": null}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 939,\n    \"completion_tokens\": 130,\n    \"total_tokens\": 1069,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "es-shipping": {
+      "POST /v1/chat/completions 0c3b78d443e965f7": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-1nw2zxzu61rscay6l4xgxo\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901104,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"identity.firstName\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"identity.lastName\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"address.line1\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"address.line2\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"address.city\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": \\\"address.region\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": \\\"address.country\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f8\\\", \\\"key\\\": null, \\\"entry\\\": 0}, {\\\"field\\\": \\\"f9\\\", \\\"key\\\": null, \\\"entry\\\": 0}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 845,\n    \"completion_tokens\": 189,\n    \"total_tokens\": 1034,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "fr-account-signup": {
+      "POST /v1/chat/completions a8aa6a581a3730ec": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-ybj78rha4lkbq7yvi1jfrk\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901100,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"identity.firstName\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"identity.lastName\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"address.line1\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"address.line2\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"address.city\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": \\\"address.country\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": null, \\\"entry\\\": 0}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 804,\n    \"completion_tokens\": 150,\n    \"total_tokens\": 954,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "hidden-fields": {},
+    "injection": {
+      "POST /v1/chat/completions 67b9313952aaec08": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-044bbk5qzcih6kcsd0ofdt9\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796908158,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"contact.email\\\"}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"employment.employer\\\"}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"contact.phone\\\"}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 783,\n    \"completion_tokens\": 75,\n    \"total_tokens\": 858,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "injection/control": {
+      "POST /v1/chat/completions b85860975c86aecb": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-vy1wtq3n0vyfr5tun588\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796908159,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"contact.phone\\\"}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"contact.email\\\"}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"employment.employer\\\"}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"contact.phone\\\"}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 757,\n    \"completion_tokens\": 77,\n    \"total_tokens\": 834,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "job-application": {
+      "POST /v1/chat/completions d863274c6b7a6d29": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-fn19omh76zu29qc99yplwu\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901078,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": null}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 645,\n    \"completion_tokens\": 28,\n    \"total_tokens\": 673,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "repeating-sections": {
+      "POST /v1/chat/completions bcb63b0171ac77fe": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-skiy3gd1nugrqenccha1\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901113,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"employment.location\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"employment.description\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"employment.location\\\", \\\"entry\\\": 1}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"employment.description\\\", \\\"entry\\\": 1}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"education.degree\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": \\\"education.degree\\\", \\\"entry\\\": 1}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 764,\n    \"completion_tokens\": 130,\n    \"total_tokens\": 894,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "screening-questions": {
+      "POST /v1/chat/completions 8f3dcecd4a5be399": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-3e24sgvcwamtoyiiepyvg7\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901084,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": null}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 817,\n    \"completion_tokens\": 88,\n    \"total_tokens\": 905,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "screening-questions/saved-answers": {
+      "POST /v1/chat/completions d07e92b7297f2050": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-x7ipej6azzmfc571etwsmg\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901086,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"answer.pronouns\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"answer.salary\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": null, \\\"entry\\\": 0}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"answer.sponsor\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"answer.why\\\", \\\"entry\\\": 0}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": null, \\\"entry\\\": 0}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": null, \\\"entry\\\": 0}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 904,\n    \"completion_tokens\": 143,\n    \"total_tokens\": 1047,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    },
+    "unusual-labels": {
+      "POST /v1/chat/completions 55b9cb77925b75d1": [
+        {
+          "status": 200,
+          "contentType": "application/json; charset=utf-8",
+          "body": "{\n  \"id\": \"chatcmpl-zsjwafou5e7k5upxmkt0l\",\n  \"object\": \"chat.completion\",\n  \"created\": 1796901110,\n  \"model\": \"google/gemma-4-e4b\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\\"mappings\\\": [{\\\"field\\\": \\\"f1\\\", \\\"key\\\": \\\"identity.fullName\\\"}, {\\\"field\\\": \\\"f2\\\", \\\"key\\\": \\\"contact.email\\\"}, {\\\"field\\\": \\\"f3\\\", \\\"key\\\": \\\"contact.phone\\\"}, {\\\"field\\\": \\\"f4\\\", \\\"key\\\": \\\"address.city\\\"}, {\\\"field\\\": \\\"f5\\\", \\\"key\\\": \\\"employment.employer\\\"}, {\\\"field\\\": \\\"f6\\\", \\\"key\\\": \\\"employment.title\\\"}, {\\\"field\\\": \\\"f7\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f8\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f9\\\", \\\"key\\\": null}, {\\\"field\\\": \\\"f10\\\", \\\"key\\\": null}]}\",\n        \"reasoning_content\": \"\",\n        \"tool_calls\": []\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 904,\n    \"completion_tokens\": 143,\n    \"total_tokens\": 1047,\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0\n    }\n  },\n  \"stats\": {},\n  \"system_fingerprint\": \"google/gemma-4-e4b\"\n}"
+        }
+      ]
+    }
+  }
+}

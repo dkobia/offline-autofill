@@ -27,4 +27,8 @@ jobs:
 
       - run: pnpm test
 
+      # Rules-only evals, and the model evals graded from their recorded
+      # replies: no model needed, and any drop below the committed baselines fails.
+      - run: pnpm eval --replay --fail-on-regression
+
       - run: pnpm build
