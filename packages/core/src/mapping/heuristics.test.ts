@@ -167,7 +167,11 @@ describe("mapByHeuristics guards", () => {
       field({ name: "ref_email", type: "email", label: "Email", sectionText: "References" }),
       field({ name: "ref_phone", type: "tel", label: "Phone", sectionText: "References" }),
       field({ name: "references[0][email]", type: "email", label: "Email" }),
+      field({ name: "reference1_email", type: "email", label: "Email" }),
+      field({ name: "supervisor2_phone", type: "tel", label: "Phone" }),
       field({ name: "sec_phone", type: "tel", label: "Phone", sectionText: "Parent / Guardian" }),
+      field({ name: "g_bare", type: "email", label: "Email", sectionText: "Guardian" }),
+      field({ name: "s_bare", type: "tel", label: "Phone", sectionText: "Spouse" }),
       field({ name: "g_email", type: "email", label: "Email", sectionText: "Guardian details" }),
       field({ name: "s_phone", type: "tel", label: "Phone", sectionText: "Spouse contact" }),
       field({ name: "supervisor_email", type: "email", label: "Email" }),
@@ -193,7 +197,11 @@ describe("mapByHeuristics guards", () => {
       "ref_email",
       "ref_phone",
       "references[0][email]",
+      "reference1_email",
+      "supervisor2_phone",
       "sec_phone",
+      "g_bare",
+      "s_bare",
       "g_email",
       "s_phone",
       "supervisor_email",
@@ -410,15 +418,22 @@ describe("entry indexes", () => {
     expect(address.get("champ_10")).toBe("address.country@0");
   });
 
-  it("preserves repeating entry indexes when rules map only one field per grouped entry", () => {
-    const keys = keysByName([
+  it("preserves repeating entry indexes for grouped and single-field structured entries", () => {
+    const grouped = keysByName([
       field({ name: "pos1_org", label: "Where do you currently work?" }),
       field({ name: "pos1_role", label: "Role" }),
       field({ name: "pos2_org", label: "Previous employer" }),
       field({ name: "pos2_notes", label: "What did you achieve there?" }),
     ]);
-    expect(keys.get("pos1_role")).toBe("employment.title@0");
-    expect(keys.get("pos2_org")).toBe("employment.employer@1");
+    expect(grouped.get("pos1_role")).toBe("employment.title@0");
+    expect(grouped.get("pos2_org")).toBe("employment.employer@1");
+
+    const singleFieldEntries = keysByName([
+      field({ name: "job_1_company", label: "Company" }),
+      field({ name: "job_2_title", label: "Job title" }),
+    ]);
+    expect(singleFieldEntries.get("job_1_company")).toBe("employment.employer@0");
+    expect(singleFieldEntries.get("job_2_title")).toBe("employment.title@1");
   });
 
   it("normalizes per section", () => {

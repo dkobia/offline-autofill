@@ -70,7 +70,7 @@ const PHONE_SECTION = /\b(phone|telephone|mobile|cell)\b/i;
 const THIRD_PARTY_EXPLICIT =
   /\b(emergency|references?|referees?|managers?|supervisors?|guardians?|spouses?|referrals?|next of kin)\b/i;
 const THIRD_PARTY_HEADING =
-  /^\s*(?:your\s+)?(?:(?:professional|personal|character|work|employee)\s+)?(?:references?|referees?|referrals?)(?:\s+#?\d+)?\s*$/i;
+  /^\s*(?:your\s+)?(?:(?:professional|personal|character|work|employee)\s+)?(?:references?|referees?|referrals?|guardians?|spouses?)(?:\s+#?\d+)?\s*$/i;
 const THIRD_PARTY_CONTEXT =
   /\b(?:emergency\s+contacts?|in\s+case\s+of\s+emergency|parent\s*\/\s*guardians?|next\s+of\s+kin)\b|\b(?:references?|referees?|referrals?|guardians?|spouses?|managers?|supervisors?)(?:['’]s)?\s+(?:contact|details?|info(?:rmation)?|full\s+name|name|e-?mail|phone|telephone|mobile|number|reference)\b/i;
 
@@ -201,7 +201,10 @@ function identifierCorpus(field: CollectedField): string {
 
 /** Whether the field's own signals or section heading indicate another person's details. */
 export function isThirdParty(field: CollectedField): boolean {
-  const explicit = [field.label, field.ariaLabel, identifierCorpus(field)]
+  const idWords = identifierCorpus(field)
+    .replace(/([a-z])(\d)/g, "$1 $2")
+    .replace(/(\d)([a-z])/g, "$1 $2");
+  const explicit = [field.label, field.ariaLabel, idWords]
     .filter((part): part is string => Boolean(part))
     .join(" ");
   if (THIRD_PARTY_EXPLICIT.test(explicit)) {
@@ -267,6 +270,8 @@ function isAddressLineNumber(beforeDigits: string, digits: string, afterDigits: 
 interface EntryIndexToken {
   group: string;
   index: number;
+  /** True when a non-generic sub-field name follows the index ("job_1_company", "pos2_org", "education[2][degree]"). */
+  structured: boolean;
 }
 
 function entryIndexTokenOf(field: CollectedField): EntryIndexToken | undefined {
@@ -284,7 +289,7 @@ function entryIndexTokenOf(field: CollectedField): EntryIndexToken | undefined {
         continue;
       }
       const group = beforeDigits.replace(/[^a-zA-Z0-9]+$/g, "").toLowerCase();
-      return { group, index: Number(digits) };
+      return { group, index: Number(digits), structured: !GENERIC_CONTROL_AFTER.test(afterDigits) };
     }
   }
   return undefined;
@@ -461,7 +466,7 @@ export function mapByHeuristics(fields: CollectedField[], answers: readonly Answ
     const token = !isAnswerKey(result.key) && isRepeatingKey(result.key) ? tokens.get(field.ref) : undefined;
     if (token !== undefined) {
       indexed.add(field.ref);
-      if ((groupIndexCounts.get(`${token.group}:${token.index}`) ?? 0) > 1) {
+      if (token.structured || (groupIndexCounts.get(`${token.group}:${token.index}`) ?? 0) > 1) {
         grouped.add(field.ref);
       }
     }
