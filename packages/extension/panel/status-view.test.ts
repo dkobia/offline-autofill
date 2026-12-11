@@ -1,6 +1,6 @@
 import type { Settings } from "@offline-autofill/shared";
 import { describe, expect, it } from "vitest";
-import { describeStatusShort, effectiveStatus, statusView } from "./status-view";
+import { describeStatusShort, effectiveStatus, shouldProbe, statusView } from "./status-view";
 
 const settings: Settings = { engine: "ollama", endpoint: "http://localhost:11434", model: "llama3.2", apiKey: "", useModel: true, overwrite: false, summary: true, autoLockMinutes: 15 };
 
@@ -133,6 +133,15 @@ describe("statusView for the built-in model", () => {
     const view = statusView(builtIn, { state: "error", detail: "boom" }, "chrome");
     expect(view.banner?.title).toContain("returned an error");
     expect(JSON.stringify(view.banner)).toContain("boom");
+  });
+});
+
+describe("shouldProbe", () => {
+  it("checks the engine on its own only while model use is on, built-in or server", () => {
+    expect(shouldProbe(settings)).toBe(true);
+    expect(shouldProbe({ ...settings, engine: "builtin", model: "" })).toBe(true);
+    expect(shouldProbe({ ...settings, useModel: false })).toBe(false);
+    expect(shouldProbe({ ...settings, engine: "builtin", model: "", useModel: false })).toBe(false);
   });
 });
 

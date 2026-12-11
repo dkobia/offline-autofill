@@ -52,6 +52,16 @@ const RULES_ONLY_NOTE = "Filling still works with the built-in rules; the model 
 /** How the browser's built-in model is called in status copy, whatever the engine label says. */
 const BUILT_IN = "Chrome’s built-in model";
 
+/**
+ * Whether the panel checks the engine on its own (when it opens, after a
+ * save): only while model use is on, since the status line then says
+ * "Rules only" whatever the check would find. The explicit check button
+ * asks regardless.
+ */
+export function shouldProbe(settings: Settings): boolean {
+  return settings.useModel;
+}
+
 export function statusView(settings: Settings, status: EngineStatus | null, platformName: "chrome" | "firefox"): StatusView {
   if (!settings.useModel) {
     return { dot: "ok", label: "Rules only", banner: null };

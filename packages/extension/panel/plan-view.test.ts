@@ -254,6 +254,13 @@ describe("assigning a field by hand", () => {
     expect(next.plan.assignments.map((row) => row.ref)).toEqual([refs[0], "#p", ...refs.slice(1)]);
   });
 
+  it("puts an assigned upload at its place among the attachments", () => {
+    const att = (ref: string) => ({ ref, kind: "resume" as const, documentId: "d", fileName: `${ref}.pdf`, source: "heuristic" as const, confidence: 1, choices: [] });
+    const scan = { ...base, plan: { ...plan, attachments: [att("#u1"), att("#u3")] }, order: ["#u1", "#u2", "#u3"] };
+    const next = withAssigned(scan, "#u2", { assignments: [], attachments: [{ ...att("#u2"), source: "user" as const }], skipped: [] });
+    expect(next.plan.attachments.map((row) => row.ref)).toEqual(["#u1", "#u2", "#u3"]);
+  });
+
   it("leaves the scan as it was when the plan could not use the choice", () => {
     const skipped = { assignments: [], attachments: [], skipped: [{ ref: "#p", key: "identity.lastName" as const, reason: "no-option-match" as const }] };
     expect(withAssigned(base, "#p", skipped)).toBe(base);

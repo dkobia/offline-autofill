@@ -316,12 +316,6 @@ export function choiceGroups(choices: readonly AssignChoice[]): ChoiceGroup[] {
 
 type ScanOk = Extract<ScanResponse, { ok: true }>;
 
-/**
- * The scan with the user's assignment in it: the field's new row joins the
- * plan and leaves "Not recognized". A choice the plan could not use (no
- * matching option, already filled) leaves the scan as it was, so the user
- * can pick another; the run status says why.
- */
 /** Rows sorted by where their ref sits on the page; a ref the order does not know keeps its place at the end. */
 function inPageOrder<T extends { ref: string }>(rows: T[], order: readonly string[]): T[] {
   const at = new Map(order.map((ref, index) => [ref, index]));
@@ -332,6 +326,12 @@ function inPageOrder<T extends { ref: string }>(rows: T[], order: readonly strin
     .map(({ row }) => row);
 }
 
+/**
+ * The scan with the user's assignment in it: the field's new row joins the
+ * plan and leaves "Not recognized". A choice the plan could not use (no
+ * matching option, already filled) leaves the scan as it was, so the user
+ * can pick another; the run status says why.
+ */
 export function withAssigned(scan: ScanOk, ref: string, plan: FillPlan): ScanOk {
   const assignments = plan.assignments.filter((assignment) => assignment.ref === ref);
   const attachments = plan.attachments.filter((attachment) => attachment.ref === ref);

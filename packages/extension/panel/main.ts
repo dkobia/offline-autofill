@@ -84,7 +84,7 @@ import {
 import { SITES_EMPTY, SITES_INTRO, forgottenText, siteRows } from "./sites-view";
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation, type PanelState } from "./panel-state";
 import { addEntry, formSections, removeEntry, setValue } from "./profile-form";
-import { describeStatusShort, effectiveStatus, statusView, type BannerView, type DownloadState } from "./status-view";
+import { describeStatusShort, effectiveStatus, shouldProbe, statusView, type BannerView, type DownloadState } from "./status-view";
 import { describesPlan, summaryView, type SummaryState } from "./summary-view";
 import {
   AUTO_LOCK_HINT,
@@ -359,6 +359,10 @@ async function probe(): Promise<void> {
   const seq = ++probeSeq;
   status = null;
   renderStatus();
+  if (!shouldProbe(settings)) {
+    // Model use is off: nothing to check, and a check would touch the engine (or the built-in model) for nothing.
+    return;
+  }
   const response = (await platform.sendMessage({ type: "probe-engine", settings })) as ProbeEngineResponse | undefined;
   if (seq !== probeSeq) {
     return;
