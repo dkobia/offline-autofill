@@ -1185,6 +1185,23 @@ input.switch:checked::before {
   color: var(--warn);
 }
 
+/* The erase warning: more severe than the no-recovery one, so in the down color, like its button. */
+.card-danger {
+  color: var(--down);
+}
+
+/* A passphrase error, right under the fields it is about (linked by aria-describedby). */
+.field-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--down);
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--down);
+}
+
 .card-actions {
   grid-column: 1 / -1;
   display: flex;
@@ -1209,6 +1226,13 @@ input.switch:checked::before {
   letter-spacing: 0.08em;
   color: var(--muted);
   cursor: pointer;
+  /* Room for the focus ring inside the summary's own box: it never reaches past the card edges it lines up with. */
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.card-details summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .card-details .card-group {

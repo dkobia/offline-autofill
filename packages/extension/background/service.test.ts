@@ -1883,8 +1883,13 @@ describe("encryption at rest", () => {
       settings: { useModel: false, autoLockMinutes: 60 },
     });
     expect(await h.send({ type: "get-settings" })).toMatchObject({ settings: { useModel: false, autoLockMinutes: 60 } });
-    expect(await vault(h, { type: "set-auto-lock", minutes: 99_999 })).toMatchObject({ autoLockMinutes: 1440 });
+    // Only the offered choices are kept; anything else is the 15-minute default, never 0 (never).
+    expect(await vault(h, { type: "set-auto-lock", minutes: -5 })).toMatchObject({ autoLockMinutes: 15 });
+    expect(await vault(h, { type: "set-auto-lock", minutes: 0 })).toMatchObject({ autoLockMinutes: 0 });
+    expect(await vault(h, { type: "set-auto-lock", minutes: 7.5 })).toMatchObject({ autoLockMinutes: 15 });
+    expect(await vault(h, { type: "set-auto-lock", minutes: 99_999 })).toMatchObject({ autoLockMinutes: 15 });
     expect(await vault(h, { type: "set-auto-lock", minutes: "soon" })).toMatchObject({ autoLockMinutes: 15 });
+    expect(await h.send({ type: "get-settings" })).toMatchObject({ settings: { autoLockMinutes: 15 } });
   });
 
   /** Fails the next `times` writes of `key` that `when` accepts, as a full or failing disk would. */

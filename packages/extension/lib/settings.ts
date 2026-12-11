@@ -29,8 +29,12 @@ export const DEFAULT_ENDPOINTS: Record<EngineKind, string> = {
 
 /** How long an unlocked, encrypted store stays open without use, in minutes. */
 export const DEFAULT_AUTO_LOCK_MINUTES = 15;
-/** A day: the longest auto-lock the settings keep; 0 (never) is the other way to say "longer". */
-export const MAX_AUTO_LOCK_MINUTES = 1440;
+/**
+ * The auto-lock choices the panel offers, in minutes; 0 is never. Nothing
+ * else is stored: an odd value would be a choice the panel cannot show, and
+ * one read as 0 would fail open.
+ */
+export const AUTO_LOCK_CHOICES: readonly number[] = [5, 15, 60, 0];
 
 /** The defaults where the browser has no built-in model; see defaultSettings. */
 export const DEFAULT_SETTINGS: Settings = {
@@ -144,10 +148,7 @@ export function normalizeSettings(raw: unknown, defaults: Settings = DEFAULT_SET
   };
 }
 
-/** A whole number of minutes from 0 (never) to a day; anything else is the default. */
-function autoLockMinutesOf(raw: unknown): number {
-  if (typeof raw !== "number" || !Number.isFinite(raw)) {
-    return DEFAULT_AUTO_LOCK_MINUTES;
-  }
-  return Math.min(MAX_AUTO_LOCK_MINUTES, Math.max(0, Math.round(raw)));
+/** One of the offered choices; anything else is the default, never "never". */
+export function autoLockMinutesOf(raw: unknown): number {
+  return typeof raw === "number" && AUTO_LOCK_CHOICES.includes(raw) ? raw : DEFAULT_AUTO_LOCK_MINUTES;
 }

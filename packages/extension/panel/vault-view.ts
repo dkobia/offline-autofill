@@ -4,6 +4,7 @@
 // each decision and message is unit tested; main.ts renders and wires.
 
 import { MIN_PASSPHRASE_LENGTH, passphraseAcceptable } from "@offline-autofill/core";
+import { AUTO_LOCK_CHOICES } from "../lib/settings";
 import type { LockedResponse, VaultErrorCode, VaultMigration, VaultResponse, VaultState, VaultStatus } from "@offline-autofill/shared";
 
 /** The panel's views, by section id. */
@@ -45,15 +46,71 @@ export function resetConfirmed(typed: string): boolean {
   return typed.trim().toLowerCase() === RESET_WORD;
 }
 
-/** What is wrong with a new passphrase, or null: at least MIN_PASSPHRASE_LENGTH characters, typed the same twice. */
-export function passphraseProblem(passphrase: string, again: string): string | null {
+/**
+ * A passphrase field, by its part in a form: the one passphrase (unlock,
+ * turn off, the first of turn-on's two), its repeat, or change's current
+ * and new ones. An error is shown beside the field at fault.
+ */
+export type PassphraseField = "passphrase" | "again" | "current" | "next";
+
+export interface FieldProblem {
+  field: PassphraseField;
+  message: string;
+}
+
+/** What is wrong with a new passphrase, and in which field, or null: at least MIN_PASSPHRASE_LENGTH characters, typed the same twice. */
+export function passphraseProblem(passphrase: string, again: string): FieldProblem | null {
   if (!passphraseAcceptable(passphrase)) {
-    return `Use at least ${MIN_PASSPHRASE_LENGTH} characters.`;
+    return { field: "passphrase", message: `Use at least ${MIN_PASSPHRASE_LENGTH} characters.` };
   }
   if (passphrase !== again) {
-    return "The two passphrases don’t match.";
+    return { field: "again", message: "The two passphrases don’t match." };
   }
   return null;
+}
+
+/**
+ * The field a refused vault request blames, so its message sits beside it:
+ * a wrong passphrase is the current one when changing it, a weak one the
+ * new one. Any other failure is not about a field and goes to the status line.
+ */
+export function fieldAtFault(action: VaultAction, error: VaultErrorCode): PassphraseField | null {
+  if (error === "wrong-passphrase" && (action === "unlock" || action === "disable" || action === "change")) {
+    return action === "change" ? "current" : "passphrase";
+  }
+  if (error === "weak-passphrase" && (action === "enable" || action === "change")) {
+    return action === "change" ? "next" : "passphrase";
+  }
+  return null;
+}
+
+/** Where focus goes after a vault request succeeds, so it never falls to the page: the unlock field, the status line, or the view now shown. */
+export type FocusTarget = "unlock-passphrase" | "status" | "view";
+
+export function focusAfter(action: VaultAction, visible: ViewId): FocusTarget | null {
+  switch (action) {
+    case "lock":
+      // From Settings, which stays open while locked, the status line says what happened.
+      return visible === "unlock-view" ? "unlock-passphrase" : "status";
+    case "unlock":
+    case "reset":
+      return "view";
+    case "change":
+      return "status";
+    case "enable":
+    case "disable":
+      // Each moves focus to the control that takes over (Lock now; the turn-on form).
+      return null;
+  }
+}
+
+/**
+ * When to ask for the status again after a vault request or status check
+ * got no answer (the worker stopped mid-way, and the next message wakes
+ * it), by how many asks have gone unanswered; null to stop asking.
+ */
+export function statusRetryDelay(unanswered: number): number | null {
+  return unanswered >= 1 && unanswered <= 3 ? 1_000 * 2 ** (unanswered - 1) : null;
 }
 
 /** The Encryption section for a state: what it says, and which of its parts show. */
@@ -129,14 +186,9 @@ export interface AutoLockChoice {
   label: string;
 }
 
-/** 5, 15, and 60 minutes, or never; a value set some other way is kept among them rather than lost. */
-export function autoLockChoices(current: number): AutoLockChoice[] {
-  const minutes = [5, 15, 60];
-  if (current > 0 && !minutes.includes(current)) {
-    minutes.push(current);
-    minutes.sort((a, b) => a - b);
-  }
-  return [...minutes.map((value) => ({ value, label: `After ${durationText(value)}` })), { value: 0, label: "Never" }];
+/** 5, 15, and 60 minutes, or never: the only values the settings keep. */
+export function autoLockChoices(): AutoLockChoice[] {
+  return AUTO_LOCK_CHOICES.map((value) => ({ value, label: value === 0 ? "Never" : `After ${durationText(value)}` }));
 }
 
 /** "5 minutes", "1 minute", "1 hour", "24 hours". */

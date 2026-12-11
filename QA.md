@@ -54,6 +54,8 @@
     - Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together; reads accept plain and sealed records alike.
       A migration that fails is tried once more, then answered as `unfinished` with its marker kept, and every protected request and status check finishes it first, so it is never left half done for good; the panel says it is not finished, never "on and unlocked".
     - Erasing drops the profile editor's unsaved changes, so they cannot be saved back in the clear.
+    - The auto-lock is only ever one of the offered choices; an invalid value becomes 15 minutes, never "never".
+    - A passphrase error sits beside the field at fault (`aria-invalid`, `aria-describedby`), focus never falls to the page after a vault request, and a state change or a lock clears lines that describe what came before.
     - There is no recovery, the panel says so before the passphrase is set, and erasing needs a typed confirmation and keeps the settings.
 
 5. **Filling safety**

@@ -5,6 +5,9 @@ import {
   LOCK_CHECK_MARGIN_MS,
   autoLockChoices,
   discardsUnsavedProfile,
+  fieldAtFault,
+  focusAfter,
+  statusRetryDelay,
   durationText,
   encryptionView,
   isLocked,
@@ -45,8 +48,8 @@ describe("vault view", () => {
   });
 
   it("asks for eight characters, typed the same twice", () => {
-    expect(passphraseProblem("short", "short")).toBe("Use at least 8 characters.");
-    expect(passphraseProblem("correct horse", "correct hrose")).toBe("The two passphrases don’t match.");
+    expect(passphraseProblem("short", "short")).toEqual({ field: "passphrase", message: "Use at least 8 characters." });
+    expect(passphraseProblem("correct horse", "correct hrose")).toEqual({ field: "again", message: "The two passphrases don’t match." });
     expect(passphraseProblem("correct horse", "correct horse")).toBeNull();
   });
 
@@ -88,20 +91,48 @@ describe("vault view", () => {
     }
   });
 
+  it("puts a refused passphrase beside the field at fault, and anything else on the status line", () => {
+    expect(fieldAtFault("unlock", "wrong-passphrase")).toBe("passphrase");
+    expect(fieldAtFault("disable", "wrong-passphrase")).toBe("passphrase");
+    expect(fieldAtFault("change", "wrong-passphrase")).toBe("current");
+    expect(fieldAtFault("change", "weak-passphrase")).toBe("next");
+    expect(fieldAtFault("enable", "weak-passphrase")).toBe("passphrase");
+    for (const error of ["wrong-state", "unfinished", "damaged", "storage"] as const) {
+      expect(fieldAtFault("unlock", error)).toBeNull();
+      expect(fieldAtFault("enable", error)).toBeNull();
+    }
+    expect(fieldAtFault("reset", "wrong-passphrase")).toBeNull();
+  });
+
+  it("never leaves focus on the page after a vault request succeeds", () => {
+    expect(focusAfter("lock", "unlock-view")).toBe("unlock-passphrase");
+    expect(focusAfter("lock", "settings-view")).toBe("status");
+    expect(focusAfter("unlock", "profile-view")).toBe("view");
+    expect(focusAfter("reset", "profile-view")).toBe("view");
+    expect(focusAfter("change", "settings-view")).toBe("status");
+    // These move focus to the control that takes over themselves.
+    expect(focusAfter("enable", "settings-view")).toBeNull();
+    expect(focusAfter("disable", "settings-view")).toBeNull();
+  });
+
+  it("asks for the status again after no answer, a few times and further apart, then stops", () => {
+    expect(statusRetryDelay(0)).toBeNull();
+    expect([1, 2, 3].map(statusRetryDelay)).toEqual([1_000, 2_000, 4_000]);
+    expect(statusRetryDelay(4)).toBeNull();
+  });
+
   it("says the auto-lock counts any use of the extension", () => {
     expect(AUTO_LOCK_HINT).toBe("After this long without using the extension, the passphrase is needed again. Closing the browser always locks.");
   });
 
-  it("offers 5, 15, and 60 minutes or never, keeping a value set some other way", () => {
-    expect(autoLockChoices(15)).toEqual([
+  it("offers 5, 15, and 60 minutes or never, and nothing else", () => {
+    expect(autoLockChoices()).toEqual([
       { value: 5, label: "After 5 minutes" },
       { value: 15, label: "After 15 minutes" },
       { value: 60, label: "After 1 hour" },
       { value: 0, label: "Never" },
     ]);
-    expect(autoLockChoices(30).map((choice) => choice.value)).toEqual([5, 15, 30, 60, 0]);
-    expect(autoLockChoices(1440).at(-2)).toEqual({ value: 1440, label: "After 24 hours" });
-    expect(autoLockChoices(0).map((choice) => choice.value)).toEqual([5, 15, 60, 0]);
+    expect(durationText(1440)).toBe("24 hours");
     expect(durationText(1)).toBe("1 minute");
     expect(durationText(90)).toBe("90 minutes");
   });

@@ -150,7 +150,7 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   Settings (the API key included), the document orphan list (ids only), the vault record, the migration marker, and the panel's UI preferences stay in the clear, so a locked extension still knows its engine and Settings works while locked.
   Each record is sealed on its own (AES-GCM, a fresh 12-byte IV per write, its storage key as additional authenticated data) under a random data key; the data key is wrapped by a key PBKDF2-SHA256 derives from the passphrase (600,000 iterations, a 16-byte salt), and a wrong passphrase is told only by the unwrap failing.
   The passphrase is never stored, logged, or put in an error; it travels only in the panel's message to the background.
-  The unlocked data key lives only in `storage.session` (memory, trusted contexts, cleared when the browser closes), with its last use; each protected read or write checks it against `Settings.autoLockMinutes` (default 15, 0 never) and locks first when it has passed, and session access runs one at a time so a lock is never undone by a read already under way.
+  The unlocked data key lives only in `storage.session` (memory, trusted contexts, cleared when the browser closes), with its last use; each protected read or write checks it against `Settings.autoLockMinutes` (one of 5, 15, 60, or 0 for never; anything else normalizes to 15, never to 0) and locks first when it has passed, and session access runs one at a time so a lock is never undone by a read already under way.
   The lock is lazy and there is no `alarms` permission: with the panel closed, the key stays in session memory past the idle time until the next use, which locks first, or until the browser closes; the docs say so and never promise more.
   An open panel locks on time: every vault answer carries `locksAt` (from the last use, null when it cannot lock on time), and the panel asks `vault-status` just after it (and when it becomes visible again); the status check runs the expiry without counting as a use, and the panel forgets what it showed.
   The auto-lock changes only through `set-auto-lock`; `save-settings` keeps the stored value, so a panel holding an old copy cannot undo it.
@@ -199,7 +199,7 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
 - Behavior changes require new or updated tests.
 - Exercise per-browser code through the `Platform` interface; don't mock `chrome.*` / `browser.*` inline.
 - Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`) with tests; `main.ts` only renders and wires.
-  `vault-view.ts` decides which view shows while locked (the unlock view in place of Fill, Profile, and Documents; Settings stays reachable), the Encryption section for each state, the passphrase checks, and the auto-lock choices.
+  `vault-view.ts` decides which view shows while locked (the unlock view in place of Fill, Profile, and Documents; Settings stays reachable), the Encryption section for each state, the passphrase checks and which field an error belongs beside, where focus goes after each request, when to ask for the status again, and the auto-lock choices.
   `panel-state.ts` decides which operation may start (one at a time; no answer read or save while the profile editor has unsaved changes) and when action buttons are disabled.
 
 ## Evals

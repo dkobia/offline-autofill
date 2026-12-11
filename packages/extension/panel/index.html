@@ -87,15 +87,16 @@
             <span class="field-label">Passphrase</span>
             <input id="unlock-passphrase" type="password" autocomplete="off" spellcheck="false" />
           </label>
+          <p id="unlock-error" class="field-error" hidden></p>
           <div class="card-actions">
             <button id="unlock-button" class="primary" type="submit">Unlock</button>
           </div>
         </form>
-        <p id="unlock-status" class="settings-status" role="status" hidden></p>
+        <p id="unlock-status" class="settings-status" role="status" tabindex="-1" hidden></p>
         <details id="reset-details" class="card-details">
           <summary>Forgot your passphrase?</summary>
           <div class="card reset-card">
-            <p id="reset-warning" class="card-text"></p>
+            <p id="reset-warning" class="card-text card-danger"></p>
             <label class="field">
               <span class="field-label">Type “erase” to confirm</span>
               <input id="reset-confirm" type="text" autocomplete="off" spellcheck="false" />
@@ -204,6 +205,7 @@
               <span class="field-label">Passphrase again</span>
               <input id="enable-again" type="password" autocomplete="off" spellcheck="false" />
             </label>
+            <p id="enable-error" class="field-error" hidden></p>
             <p id="no-recovery" class="card-text card-warning"></p>
             <div class="card-actions">
               <button id="enable-button" type="submit">Turn on encryption</button>
@@ -235,6 +237,7 @@
                   <span class="field-label">New passphrase again</span>
                   <input id="change-again" type="password" autocomplete="off" spellcheck="false" />
                 </label>
+                <p id="change-error" class="field-error" hidden></p>
                 <div class="card-actions">
                   <button id="change-button" type="submit">Change passphrase</button>
                 </div>
@@ -249,6 +252,7 @@
                   <span class="field-label">Passphrase</span>
                   <input id="disable-passphrase" type="password" autocomplete="off" spellcheck="false" />
                 </label>
+                <p id="disable-error" class="field-error" hidden></p>
                 <div class="card-actions">
                   <button id="disable-button" type="submit">Turn off encryption</button>
                 </div>
@@ -256,7 +260,7 @@
             </details>
           </div>
         </div>
-        <p id="encryption-status" class="settings-status" role="status" hidden></p>
+        <p id="encryption-status" class="settings-status" role="status" tabindex="-1" hidden></p>
 
         <h2>Remembered fields</h2>
         <p id="sites-intro" class="view-intro"></p>

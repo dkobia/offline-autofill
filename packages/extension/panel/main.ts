@@ -100,8 +100,11 @@ import {
   autoLockChoices,
   discardsUnsavedProfile,
   encryptionView,
+  fieldAtFault,
+  focusAfter,
   isLocked,
   lockCheckDelay,
+  statusRetryDelay,
   offerEncryption,
   passphraseProblem,
   resetConfirmed,
@@ -109,6 +112,8 @@ import {
   vaultErrorText,
   vaultWorkingText,
   visibleView,
+  type FocusTarget,
+  type PassphraseField,
   type VaultAction,
   type ViewId,
 } from "./vault-view";
@@ -160,6 +165,7 @@ const el = {
   unlockForm: byId<HTMLFormElement>("unlock-form"),
   unlockPassphrase: byId<HTMLInputElement>("unlock-passphrase"),
   unlockStatus: byId<HTMLParagraphElement>("unlock-status"),
+  unlockError: byId<HTMLParagraphElement>("unlock-error"),
   resetDetails: byId<HTMLDetailsElement>("reset-details"),
   resetWarning: byId<HTMLParagraphElement>("reset-warning"),
   resetConfirm: byId<HTMLInputElement>("reset-confirm"),
@@ -170,6 +176,7 @@ const el = {
   enableForm: byId<HTMLFormElement>("enable-form"),
   enablePassphrase: byId<HTMLInputElement>("enable-passphrase"),
   enableAgain: byId<HTMLInputElement>("enable-again"),
+  enableError: byId<HTMLParagraphElement>("enable-error"),
   noRecovery: byId<HTMLParagraphElement>("no-recovery"),
   encryptionManage: byId<HTMLDivElement>("encryption-manage"),
   autoLockSelect: byId<HTMLSelectElement>("auto-lock-select"),
@@ -180,9 +187,11 @@ const el = {
   changeCurrent: byId<HTMLInputElement>("change-current"),
   changeNext: byId<HTMLInputElement>("change-next"),
   changeAgain: byId<HTMLInputElement>("change-again"),
+  changeError: byId<HTMLParagraphElement>("change-error"),
   disableForm: byId<HTMLFormElement>("disable-form"),
   disableHint: byId<HTMLParagraphElement>("disable-hint"),
   disablePassphrase: byId<HTMLInputElement>("disable-passphrase"),
+  disableError: byId<HTMLParagraphElement>("disable-error"),
   encryptionStatus: byId<HTMLParagraphElement>("encryption-status"),
 };
 
@@ -211,6 +220,8 @@ let vaultUnfinished: VaultMigration | null = null;
 let lockCheck: ReturnType<typeof setTimeout> | undefined;
 /** Vault answers applied so far: a status check that another answer overtook is dropped, not applied over it. */
 let vaultAnswers = 0;
+/** Status checks in a row that got no answer; they are retried a few times (vault-view.ts). */
+let unansweredChecks = 0;
 /** The view the user chose; while locked, Fill, Profile, and Documents show the unlock view in its place (vault-view.ts). */
 let requestedView: ViewId = "fill-view";
 /** Whether the user said "Not now" to the Profile view's offer of encryption. */
@@ -1500,8 +1511,8 @@ async function saveProfile(): Promise<void> {
   }
   if (isLocked(response)) {
     // The editor keeps the changes (it is dirty), and says so once unlocked.
-    showStatus(el.profileStatus, SAVE_AFTER_UNLOCK, "error");
     void applyVaultState("locked");
+    showStatus(el.profileStatus, SAVE_AFTER_UNLOCK, "error");
     return;
   }
   if (!response) {
@@ -1623,8 +1634,8 @@ async function addDocument(file: File): Promise<void> {
       document: { kind: guessDocumentKind(file.name, file.type), description: "", fileName: file.name, mimeType: file.type, data },
     })) as AddDocumentResponse | LockedResponse | undefined;
     if (isLocked(response)) {
-      showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
       void applyVaultState("locked");
+      showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
       return;
     }
     if (!response) {
@@ -1681,8 +1692,8 @@ async function reloadDocuments(): Promise<void> {
 async function updateDocument(id: string, kind: DocumentKind, description: string): Promise<void> {
   const response = await changeDocuments({ type: "update-document", id, kind, description });
   if (isLocked(response)) {
-    showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
     void applyVaultState("locked");
+    showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
     return;
   }
   if (!response) {
@@ -1708,8 +1719,8 @@ async function updateDocument(id: string, kind: DocumentKind, description: strin
 async function removeDocument(id: string, fileName: string): Promise<void> {
   const response = await changeDocuments({ type: "remove-document", id });
   if (isLocked(response)) {
-    showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
     void applyVaultState("locked");
+    showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
     return;
   }
   if (!response) {
@@ -1865,6 +1876,14 @@ el.autoLockHint.textContent = AUTO_LOCK_HINT;
 async function applyVaultState(next: VaultState): Promise<void> {
   const before = vaultState;
   vaultState = next;
+  if (before !== next) {
+    // What the encryption lines said was about the state before ("Locked." under "Off.").
+    el.encryptionStatus.hidden = true;
+    el.unlockStatus.hidden = true;
+    for (const form of Object.values(PASSPHRASE_FORMS)) {
+      clearFieldError(form);
+    }
+  }
   if (next === "locked" && before !== "locked") {
     forgetProtected();
   }
@@ -1875,8 +1894,49 @@ async function applyVaultState(next: VaultState): Promise<void> {
   renderOffer();
   paintView();
   armLockCheck();
+  if (before !== next && focusLost()) {
+    // The control that had focus went with the view (an auto-lock, another window): the view now shown takes it.
+    focusView();
+  }
   if (requestedView === "settings-view" && before !== next) {
     void loadSites();
+  }
+}
+
+/** Whether focus is on nothing, or on a control the last repaint hid. */
+function focusLost(): boolean {
+  const active = document.activeElement;
+  return !(active instanceof HTMLElement) || active === document.body || active.getClientRects().length === 0;
+}
+
+/** Focus to the first control of the view now shown, or its heading, or the view itself; never left on the page. */
+function focusView(): void {
+  const section = byId<HTMLElement>(visibleView(requestedView, vaultState));
+  const shown = (element: HTMLElement) => element.getClientRects().length > 0;
+  const control = Array.from(section.querySelectorAll<HTMLElement>("button, input, select, textarea, summary")).find(
+    (candidate) => shown(candidate) && !(candidate as HTMLButtonElement).disabled,
+  );
+  const target = control ?? Array.from(section.querySelectorAll<HTMLElement>("h2")).find(shown) ?? section;
+  if (!control && !target.hasAttribute("tabindex")) {
+    target.tabIndex = -1;
+  }
+  target.focus();
+}
+
+/** Where a vault request moves focus once it succeeded (vault-view.ts decides). */
+function moveFocus(target: FocusTarget | null, status: HTMLElement): void {
+  switch (target) {
+    case "unlock-passphrase":
+      el.unlockPassphrase.focus();
+      return;
+    case "status":
+      status.focus();
+      return;
+    case "view":
+      focusView();
+      return;
+    case null:
+      return;
   }
 }
 
@@ -1909,7 +1969,18 @@ async function checkVault(): Promise<void> {
   } catch {
     response = undefined;
   }
-  if (!response || vaultAnswers !== seen) {
+  if (!response) {
+    // The worker may have stopped mid-way; the next message wakes it, and it finishes what it was doing.
+    unansweredChecks++;
+    const delay = statusRetryDelay(unansweredChecks);
+    if (delay !== null) {
+      clearTimeout(lockCheck);
+      lockCheck = setTimeout(() => void checkVault(), delay);
+    }
+    return;
+  }
+  unansweredChecks = 0;
+  if (vaultAnswers !== seen) {
     return;
   }
   await applyVaultStatus(response);
@@ -1923,6 +1994,10 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function forgetProtected(): void {
+  // Transient lines about protected data ("Removed cv.pdf.") go with it.
+  for (const line of [el.profileStatus, el.documentsStatus, el.sitesStatus]) {
+    line.hidden = true;
+  }
   clearPageHighlight();
   scan = null;
   capture = null;
@@ -1973,7 +2048,7 @@ function renderEncryption(): void {
   el.encryptionManage.hidden = !view.manage;
   el.lockActions.hidden = !view.lockNow;
   el.autoLockSelect.replaceChildren();
-  for (const choice of autoLockChoices(settings.autoLockMinutes)) {
+  for (const choice of autoLockChoices()) {
     const option = document.createElement("option");
     option.value = String(choice.value);
     option.textContent = choice.label;
@@ -1997,14 +2072,63 @@ el.offerDismissButton.addEventListener("click", () => {
   el.profileForm.querySelector<HTMLElement>("input, textarea")?.focus();
 });
 
+/** A form's passphrase fields by their part, and the line under them that says what is wrong. */
+interface PassphraseForm {
+  error: HTMLElement;
+  fields: Partial<Record<PassphraseField, HTMLInputElement>>;
+}
+
+const PASSPHRASE_FORMS: Partial<Record<VaultAction, PassphraseForm>> = {
+  unlock: { error: el.unlockError, fields: { passphrase: el.unlockPassphrase } },
+  enable: { error: el.enableError, fields: { passphrase: el.enablePassphrase, again: el.enableAgain } },
+  change: { error: el.changeError, fields: { current: el.changeCurrent, next: el.changeNext, again: el.changeAgain } },
+  disable: { error: el.disableError, fields: { passphrase: el.disablePassphrase } },
+};
+
+for (const form of Object.values(PASSPHRASE_FORMS)) {
+  for (const input of Object.values(form.fields)) {
+    // Typing again answers the error; it goes until the next attempt.
+    input.addEventListener("input", () => clearFieldError(form));
+  }
+}
+
+/** An error beside the field at fault: marked invalid, linked to the message, focused, and the message in view. */
+function showFieldError(form: PassphraseForm, field: PassphraseField, message: string): void {
+  const input = form.fields[field];
+  if (!input) {
+    return;
+  }
+  clearFieldError(form);
+  form.error.textContent = message;
+  form.error.hidden = false;
+  input.setAttribute("aria-invalid", "true");
+  input.setAttribute("aria-describedby", form.error.id);
+  input.focus();
+  form.error.scrollIntoView({ block: "nearest" });
+}
+
+function clearFieldError(form: PassphraseForm): void {
+  form.error.hidden = true;
+  for (const input of Object.values(form.fields)) {
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("aria-describedby");
+  }
+}
+
 /**
  * One encryption request: the working text where the user is looking, the
- * state the answer reports applied, then what happened. Every passphrase
- * field is emptied afterwards, whatever the answer.
+ * status the answer reports applied, then what happened: a passphrase error
+ * beside its field, anything else on the status line. Every passphrase
+ * field is emptied afterwards, whatever the answer. With no answer at all,
+ * the status is asked again, so the panel shows what the background did.
  */
-async function runVault(action: VaultAction, message: object, target: HTMLElement): Promise<VaultResponse | undefined> {
+async function runVault(action: VaultAction, message: object, target: HTMLElement, onDone?: () => void): Promise<VaultResponse | undefined> {
   if (!start("vault")) {
     return undefined;
+  }
+  const form = PASSPHRASE_FORMS[action];
+  if (form) {
+    clearFieldError(form);
   }
   setBusy(true);
   showStatus(target, vaultWorkingText(action));
@@ -2021,6 +2145,8 @@ async function runVault(action: VaultAction, message: object, target: HTMLElemen
   }
   if (!response) {
     showStatus(target, NO_BACKGROUND, "error");
+    // A worker stopped mid-way finishes at the next message: ask, and show what it did.
+    void checkVault();
     return undefined;
   }
   if (response.ok && discardsUnsavedProfile(action)) {
@@ -2028,10 +2154,18 @@ async function runVault(action: VaultAction, message: object, target: HTMLElemen
   }
   await applyVaultStatus(response);
   if (!response.ok) {
-    showStatus(target, vaultErrorText(response), "error");
+    const field = form ? fieldAtFault(action, response.error) : null;
+    if (form && field) {
+      target.hidden = true;
+      showFieldError(form, field, vaultErrorText(response));
+    } else {
+      showStatus(target, vaultErrorText(response), "error");
+    }
     return response;
   }
   showStatus(target, vaultDoneText(action), "ok");
+  onDone?.();
+  moveFocus(focusAfter(action, visibleView(requestedView, vaultState)), target);
   return response;
 }
 
@@ -2043,13 +2177,14 @@ function discardProfileEdits(): void {
   el.profileStatus.hidden = true;
 }
 
-/** A field that must not be empty: says so and takes focus. */
-function required(input: HTMLInputElement, target: HTMLElement): boolean {
-  if (input.value !== "") {
+/** A field that must not be empty: says so beside it, and it takes focus. */
+function required(action: VaultAction, field: PassphraseField): boolean {
+  const form = PASSPHRASE_FORMS[action];
+  const input = form?.fields[field];
+  if (!form || !input || input.value !== "") {
     return true;
   }
-  showStatus(target, ENTER_PASSPHRASE, "error");
-  input.focus();
+  showFieldError(form, field, ENTER_PASSPHRASE);
   return false;
 }
 
@@ -2059,15 +2194,13 @@ el.unlockForm.addEventListener("submit", (event) => {
 });
 
 async function unlock(): Promise<void> {
-  if (!required(el.unlockPassphrase, el.unlockStatus)) {
+  if (!required("unlock", "passphrase")) {
     return;
   }
   const response = await runVault("unlock", { type: "vault-unlock", passphrase: el.unlockPassphrase.value }, el.unlockStatus);
   if (response?.ok) {
-    // The view the user chose is back; the status line stays behind on the hidden unlock view.
+    // The view the user chose is back, with focus; the status line stays behind on the hidden unlock view.
     el.unlockStatus.hidden = true;
-  } else {
-    el.unlockPassphrase.focus();
   }
 }
 
@@ -2080,17 +2213,15 @@ async function reset(): Promise<void> {
   if (!resetConfirmed(el.resetConfirm.value)) {
     return;
   }
-  const response = await runVault("reset", { type: "vault-reset" }, el.unlockStatus);
-  if (!response?.ok) {
-    return;
-  }
-  el.resetConfirm.value = "";
-  el.resetButton.disabled = true;
-  el.resetDetails.open = false;
-  el.unlockStatus.hidden = true;
-  // Nothing is stored now: the profile is where to start again.
-  showView("profile-view");
-  showStatus(el.profileStatus, vaultDoneText("reset"), "ok");
+  await runVault("reset", { type: "vault-reset" }, el.unlockStatus, () => {
+    el.resetConfirm.value = "";
+    el.resetButton.disabled = true;
+    el.resetDetails.open = false;
+    el.unlockStatus.hidden = true;
+    // Nothing is stored now: the profile is where to start again, and focus goes there.
+    showView("profile-view");
+    showStatus(el.profileStatus, vaultDoneText("reset"), "ok");
+  });
 }
 
 el.enableForm.addEventListener("submit", (event) => {
@@ -2101,8 +2232,8 @@ el.enableForm.addEventListener("submit", (event) => {
 async function enable(): Promise<void> {
   const problem = passphraseProblem(el.enablePassphrase.value, el.enableAgain.value);
   if (problem) {
-    showStatus(el.encryptionStatus, problem, "error");
-    el.enablePassphrase.focus();
+    el.encryptionStatus.hidden = true;
+    showFieldError(PASSPHRASE_FORMS.enable!, problem.field, problem.message);
     return;
   }
   const response = await runVault("enable", { type: "vault-enable", passphrase: el.enablePassphrase.value }, el.encryptionStatus);
@@ -2119,20 +2250,20 @@ el.changeForm.addEventListener("submit", (event) => {
 });
 
 async function change(): Promise<void> {
-  if (!required(el.changeCurrent, el.encryptionStatus)) {
+  if (!required("change", "current")) {
     return;
   }
   const problem = passphraseProblem(el.changeNext.value, el.changeAgain.value);
   if (problem) {
-    showStatus(el.encryptionStatus, problem, "error");
-    el.changeNext.focus();
+    el.encryptionStatus.hidden = true;
+    // The first of the two is the new passphrase here.
+    showFieldError(PASSPHRASE_FORMS.change!, problem.field === "passphrase" ? "next" : problem.field, problem.message);
     return;
   }
   const response = await runVault("change", { type: "vault-change", current: el.changeCurrent.value, next: el.changeNext.value }, el.encryptionStatus);
   if (response?.ok) {
+    // Focus is on the status line, outside the folded part.
     el.changeForm.closest("details")?.removeAttribute("open");
-  } else {
-    el.changeCurrent.focus();
   }
 }
 
@@ -2142,15 +2273,13 @@ el.disableForm.addEventListener("submit", (event) => {
 });
 
 async function disable(): Promise<void> {
-  if (!required(el.disablePassphrase, el.encryptionStatus)) {
+  if (!required("disable", "passphrase")) {
     return;
   }
   const response = await runVault("disable", { type: "vault-disable", passphrase: el.disablePassphrase.value }, el.encryptionStatus);
   if (response?.ok) {
     el.disableForm.closest("details")?.removeAttribute("open");
     el.enablePassphrase.focus();
-  } else {
-    el.disablePassphrase.focus();
   }
 }
 
