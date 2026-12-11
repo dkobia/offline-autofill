@@ -212,6 +212,11 @@ evals/
   Record both when re-recording; add a target only if its gates hold, since CI replays every committed recording.
 - The built-in model (Gemini Nano) runs only inside the browser and is not an eval target; check it by hand on the demo page.
 
+## Design
+
+`DESIGN.md` is the design language for every surface: the family language shared with Moiré and Offline TL;DR (color tokens, type, spacing, hierarchy, the accessibility floor) and this project's own surfaces and expressive element.
+Read it before changing anything a user sees; a UI change that departs from it changes `DESIGN.md` in the same commit, and a change to its family section is made in all three repos.
+
 ## Style
 
 - TypeScript strict mode, ESM throughout. Match the surrounding code's conventions.

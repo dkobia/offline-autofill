@@ -94,9 +94,10 @@
     - Naming: "Offline Autofill" in prose and UI, `offline-autofill` everywhere else, never mixed.
 
 10. **UI**
-    - The design language holds: near-monochrome inks on `#1f2328`, hairline borders, a 4/8 spacing scale, a 10px card radius, semantic color for state only (ok, warn, down), solid ink only for the primary action, and one expressive element (the logo's form fields).
-      Space Grotesk and JetBrains Mono, bundled as woff2, never loaded remotely.
+    - The change holds to `DESIGN.md`: the family tokens rather than raw colors, Space Grotesk and JetBrains Mono bundled as woff2, a 4/8 rhythm, hairline borders, color for state only, solid ink only for the primary action, and one expressive element (the logo's form fields).
+      A UI change that departs from it updates `DESIGN.md` in the same change.
     - Plain language at the top: short human status labels, and error copy that says what to do next.
+    - Review rows and the outline drawn on a page behave as `DESIGN.md` describes them.
     - Explicit light and dark palettes through `prefers-color-scheme` with `color-scheme: light dark`, and the `[hidden] { display: none !important; }` guard kept.
     - Accessibility floor: visible `:focus-visible` rings, `prefers-reduced-motion` respected, real labeled form controls, buttons at least 28px tall.
     - Look at the panel in both color schemes at sidepanel width, with long labels and long values, and report alignment, spacing, clipping, and contrast problems.
