@@ -235,6 +235,26 @@ let vaultErasures = 0;
 let protectedGen = 0;
 /** Reloads of the protected data; only the latest one paints. */
 let reloads = 0;
+/**
+ * Profile writes sent and still unanswered: a reload whose read may predate
+ * one of them must not paint its profile over the write's answer.
+ */
+let profileWrites = 0;
+let profileWritesPending = 0;
+
+async function writingProfile<T>(write: Promise<T>): Promise<T> {
+  profileWrites++;
+  profileWritesPending++;
+  try {
+    return await write;
+  } finally {
+    profileWritesPending--;
+  }
+}
+
+/** Whether the vault's state may be followed yet: boot paints first, then follows. */
+let booted = false;
+let followAfterBoot = false;
 /** The view the user chose; while locked, Fill, Profile, and Documents show the unlock view in its place (vault-view.ts). */
 let requestedView: ViewId = "fill-view";
 /** Whether the user said "Not now" to the Profile view's offer of encryption. */
@@ -1411,7 +1431,7 @@ async function runSaveAnswers(): Promise<void> {
   const sent = protectedGen;
   let response: SaveAnswersResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "save-answers", chosen })) as SaveAnswersResponse | LockedResponse | undefined;
+    response = (await writingProfile(platform.sendMessage({ type: "save-answers", chosen }))) as SaveAnswersResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
@@ -1543,7 +1563,7 @@ async function saveProfile(): Promise<void> {
   const sent = protectedGen;
   let response: GetProfileResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "save-profile", profile })) as GetProfileResponse | LockedResponse | undefined;
+    response = (await writingProfile(platform.sendMessage({ type: "save-profile", profile }))) as GetProfileResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
@@ -1566,6 +1586,7 @@ async function saveProfile(): Promise<void> {
   profile = response.profile;
   state = profileClean(state);
   renderProfile();
+  renderOffer();
   showStatus(el.profileStatus, "Profile saved.", "ok");
 }
 
@@ -2102,16 +2123,27 @@ async function followVault(): Promise<void> {
 }
 
 platform.onStorageChanged(VAULT_WATCHED_KEYS, (changes) => {
-  if (vaultChangeMatters(changes)) {
-    void followVault();
+  if (!vaultChangeMatters(changes)) {
+    return;
   }
+  if (!booted) {
+    // Nothing is painted yet to follow from; boot checks once it has painted.
+    followAfterBoot = true;
+    return;
+  }
+  void followVault();
 });
 
 // A hidden panel's timers may be throttled past the lock: check again when it shows.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    void checkVault();
+  if (document.visibilityState !== "visible") {
+    return;
   }
+  if (!booted) {
+    followAfterBoot = true;
+    return;
+  }
+  void checkVault();
 });
 
 function forgetProtected(): void {
@@ -2146,6 +2178,8 @@ function forgetProtected(): void {
 async function reloadProtected(): Promise<void> {
   const reload = ++reloads;
   const sent = protectedGen;
+  const writesSent = profileWrites;
+  const writingAtSend = profileWritesPending > 0;
   const [profileResponse, documentsResponse] = (await Promise.all([
     platform.sendMessage({ type: "get-profile" }).catch(() => undefined),
     platform.sendMessage({ type: "list-documents" }).catch(() => undefined),
@@ -2160,7 +2194,9 @@ async function reloadProtected(): Promise<void> {
     forgetProtected();
     return;
   }
-  if (profileResponse && !state.profileDirty) {
+  // A profile write sent before or during this read answers for the profile itself; this read may predate it.
+  const profileCurrent = !writingAtSend && profileWrites === writesSent && profileWritesPending === 0;
+  if (profileResponse && profileCurrent && !state.profileDirty) {
     profile = normalizeProfile(profileResponse.profile);
     state = profileClean(state);
     renderProfile();
@@ -2588,9 +2624,11 @@ async function boot(): Promise<void> {
   renderOffer();
   paintView();
   armLockCheck();
-  if (vaultAnswers !== seen) {
+  booted = true;
+  if (vaultAnswers !== seen || followAfterBoot) {
     // The vault changed while the panel was loading, and what was just painted may predate it.
-    void checkVault();
+    followAfterBoot = false;
+    void followVault();
   }
   await probe();
 }
