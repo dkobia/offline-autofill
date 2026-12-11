@@ -316,6 +316,16 @@ export function choiceGroups(choices: readonly AssignChoice[]): ChoiceGroup[] {
 
 type ScanOk = Extract<ScanResponse, { ok: true }>;
 
+/** Rows sorted by where their ref sits on the page; a ref the order does not know keeps its place at the end. */
+function inPageOrder<T extends { ref: string }>(rows: T[], order: readonly string[]): T[] {
+  const at = new Map(order.map((ref, index) => [ref, index]));
+  const position = (row: T) => at.get(row.ref) ?? Number.MAX_SAFE_INTEGER;
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => position(a.row) - position(b.row) || a.index - b.index)
+    .map(({ row }) => row);
+}
+
 /**
  * The scan with the user's assignment in it: the field's new row joins the
  * plan and leaves "Not recognized". A choice the plan could not use (no
@@ -331,8 +341,8 @@ export function withAssigned(scan: ScanOk, ref: string, plan: FillPlan): ScanOk 
   return {
     ...scan,
     plan: {
-      assignments: [...scan.plan.assignments.filter((assignment) => assignment.ref !== ref), ...assignments],
-      attachments: [...scan.plan.attachments.filter((attachment) => attachment.ref !== ref), ...attachments],
+      assignments: inPageOrder([...scan.plan.assignments.filter((assignment) => assignment.ref !== ref), ...assignments], scan.order),
+      attachments: inPageOrder([...scan.plan.attachments.filter((attachment) => attachment.ref !== ref), ...attachments], scan.order),
       skipped: scan.plan.skipped.filter((skip) => skip.ref !== ref),
     },
     unmapped: scan.unmapped.filter((field) => field.ref !== ref),

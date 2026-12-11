@@ -160,9 +160,9 @@ describe("planRows", () => {
 describe("summaries", () => {
   it("counts fields, unrecognized, and blocked", () => {
     expect(
-      scanSummary({ ok: true, tabId: 1, plan, fieldCount: 5, uploadCount: 2, unmapped: [{ ref: "#u", label: "Pronouns", choices: [] }], blockedCount: 2, usedModel: true }),
+      scanSummary({ ok: true, tabId: 1, plan, fieldCount: 5, uploadCount: 2, unmapped: [{ ref: "#u", label: "Pronouns", choices: [] }], blockedCount: 2, usedModel: true, order: [] }),
     ).toBe("3 of 5 fields ready to fill · 1 of 2 files to attach · 1 not recognized · 2 never filled");
-    expect(scanSummary({ ok: true, tabId: 1, plan, fieldCount: 1, uploadCount: 0, unmapped: [], blockedCount: 0, usedModel: false })).toBe(
+    expect(scanSummary({ ok: true, tabId: 1, plan, fieldCount: 1, uploadCount: 0, unmapped: [], blockedCount: 0, usedModel: false, order: [] })).toBe(
       "3 of 1 field ready to fill",
     );
   });
@@ -235,6 +235,7 @@ describe("assigning a field by hand", () => {
     unmapped: [{ ref: "#p", label: "Pronouns", choices }],
     blockedCount: 0,
     usedModel: false,
+    order: [] as string[],
   };
 
   it("moves an assigned field from not recognized into the plan", () => {
@@ -243,6 +244,21 @@ describe("assigning a field by hand", () => {
     expect(next.unmapped).toEqual([]);
     expect(next.plan.assignments.at(-1)).toEqual(assignment);
     expect(planRows(next.plan).find((row) => row.ref === "#p")?.tag).toBe("you");
+  });
+
+  it("puts an assigned field at its place on the page, not at the end", () => {
+    const refs = plan.assignments.map((row) => row.ref);
+    const ordered = { ...base, order: [refs[0]!, "#p", ...refs.slice(1)] };
+    const assignment = { ref: "#p", key: "identity.lastName" as const, entry: 0, value: "Lovelace", display: "Lovelace", source: "user" as const, confidence: 1, label: "Pronouns" };
+    const next = withAssigned(ordered, "#p", { assignments: [assignment], attachments: [], skipped: [] });
+    expect(next.plan.assignments.map((row) => row.ref)).toEqual([refs[0], "#p", ...refs.slice(1)]);
+  });
+
+  it("puts an assigned upload at its place among the attachments", () => {
+    const att = (ref: string) => ({ ref, kind: "resume" as const, documentId: "d", fileName: `${ref}.pdf`, source: "heuristic" as const, confidence: 1, choices: [] });
+    const scan = { ...base, plan: { ...plan, attachments: [att("#u1"), att("#u3")] }, order: ["#u1", "#u2", "#u3"] };
+    const next = withAssigned(scan, "#u2", { assignments: [], attachments: [{ ...att("#u2"), source: "user" as const }], skipped: [] });
+    expect(next.plan.attachments.map((row) => row.ref)).toEqual(["#u1", "#u2", "#u3"]);
   });
 
   it("leaves the scan as it was when the plan could not use the choice", () => {

@@ -12,9 +12,15 @@ import type { BuiltInModel, BuiltInSession, BuiltInSessionOptions } from "./type
 /** The prompts and answers are English; telling Chrome so silences its language warning and lets it refuse cleanly. */
 const TEXT_EXPECTATIONS: LanguageModelExpectation[] = [{ type: "text", languages: ["en"] }];
 
-export function builtInModelOf(api: LanguageModelStatic | undefined): BuiltInModel {
+/**
+ * `api` is looked up on each use, never at load: Chrome logs a warning when
+ * the LanguageModel global is first touched in a browser without the model's
+ * service, so a worker that never uses the built-in model never touches it.
+ */
+export function builtInModelOf(lookup: () => LanguageModelStatic | undefined): BuiltInModel {
   return {
     async availability() {
+      const api = lookup();
       if (!api) {
         return "unavailable";
       }
@@ -22,6 +28,7 @@ export function builtInModelOf(api: LanguageModelStatic | undefined): BuiltInMod
     },
 
     async create(options: BuiltInSessionOptions = {}): Promise<BuiltInSession> {
+      const api = lookup();
       if (!api) {
         throw new Error("This browser has no built-in model.");
       }

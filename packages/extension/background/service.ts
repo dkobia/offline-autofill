@@ -859,6 +859,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         ...resolved.unmapped.map((field) => unmappedOf(field, profile, answerSpecs)),
         ...resolvedUploads.unmapped.map((upload) => unmappedUploadOf(upload, documents)),
       ],
+      order: [...fields, ...uploads].map((item) => item.ref),
       blockedCount: resolved.blocked.length + resolvedUploads.blocked.length,
       usedModel: resolved.usedModel || resolvedUploads.usedModel,
     };

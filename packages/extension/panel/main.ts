@@ -84,7 +84,7 @@ import {
 import { SITES_EMPTY, SITES_INTRO, forgottenText, siteRows } from "./sites-view";
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation, type PanelState } from "./panel-state";
 import { addEntry, formSections, removeEntry, setValue } from "./profile-form";
-import { describeStatusShort, effectiveStatus, statusView, type BannerView, type DownloadState } from "./status-view";
+import { describeStatusShort, effectiveStatus, shouldProbe, statusView, type BannerView, type DownloadState } from "./status-view";
 import { describesPlan, summaryView, type SummaryState } from "./summary-view";
 import {
   AUTO_LOCK_HINT,
@@ -359,6 +359,10 @@ async function probe(): Promise<void> {
   const seq = ++probeSeq;
   status = null;
   renderStatus();
+  if (!shouldProbe(settings)) {
+    // Model use is off: nothing to check, and a check would touch the engine (or the built-in model) for nothing.
+    return;
+  }
   const response = (await platform.sendMessage({ type: "probe-engine", settings })) as ProbeEngineResponse | undefined;
   if (seq !== probeSeq) {
     return;
@@ -732,6 +736,8 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, kept?: Review
     const name = document.createElement("span");
     name.className = "plan-label";
     name.textContent = row.label;
+    // The label is cut to one line at narrow widths: hovering shows the whole.
+    name.title = row.label;
     let value: HTMLElement;
     if (row.file && row.file.choices.length > 1) {
       // Several stored documents fit: the value is the choice itself, the planned one first.
@@ -752,6 +758,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, kept?: Review
       value = document.createElement("span");
       value.className = "plan-value";
       value.textContent = row.value;
+      value.title = row.value;
     }
     label.append(checkbox, name, value);
     // Always present, so an edit can say so; empty when the mapping is confident and unedited.
@@ -1345,6 +1352,8 @@ function renderCapture(candidates: AnswerCandidate[]): void {
     const name = document.createElement("span");
     name.className = "plan-label";
     name.textContent = row.label;
+    // The label is cut to one line at narrow widths: hovering shows the whole.
+    name.title = row.label;
     const value = document.createElement("span");
     value.className = "plan-value";
     // A multi-line answer shows its first line; the title carries the whole.

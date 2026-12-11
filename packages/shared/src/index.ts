@@ -275,6 +275,8 @@ export type ScanResponse =
       uploadCount: number;
       /** Fields and uploads nobody could map. */
       unmapped: UnmappedField[];
+      /** The refs of the fields, then the uploads, in the page's order (top frame first), so an assigned row takes its place. */
+      order: string[];
       /** Fields and uploads refused on sight (passwords, cards, ids). */
       blockedCount: number;
       usedModel: boolean;

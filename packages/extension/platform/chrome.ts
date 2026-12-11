@@ -8,8 +8,8 @@ export const platform: Platform = {
 
   // The Prompt API's LanguageModel global exists in the service worker and
   // in extension pages from Chrome 138; an older Chrome has no global and
-  // reports the model as unavailable.
-  builtInModel: builtInModelOf(typeof LanguageModel === "undefined" ? undefined : LanguageModel),
+  // reports the model as unavailable. Looked up only when the model is used.
+  builtInModel: builtInModelOf(() => (typeof LanguageModel === "undefined" ? undefined : LanguageModel)),
 
   async getSetting<T>(key: string, fallback: T): Promise<T> {
     const stored = await chrome.storage.local.get(key);
