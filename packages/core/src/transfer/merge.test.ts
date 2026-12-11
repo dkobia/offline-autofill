@@ -3,7 +3,7 @@ import { transferFixture } from "../fixtures.test-util";
 import { normalizeProfile, type Profile } from "../profile/schema";
 import type { BackupDocument } from "./backup";
 import { fromJsonResume } from "./json-resume";
-import { applyImport, entryIdentity, importItemSection, proposeImport, sameDocument, type ImportItem } from "./merge";
+import { applyImport, importItemSection, proposeImport, sameDocument, sharedIdentity, type ImportItem } from "./merge";
 
 const current: Profile = normalizeProfile({
   identity: { firstName: "Ada", lastName: "Lovelace" },
@@ -67,7 +67,12 @@ describe("proposeImport", () => {
   it("proposes everything into an empty profile as additions", () => {
     const items = proposeImport(normalizeProfile(undefined), { profile: incoming, documents: [] });
     expect(items.every((item) => !("current" in item))).toBe(true);
-    expect(items.filter((item) => item.kind === "entry")).toHaveLength(4);
+    // The same job twice in the file (employer and title, neither with a start) is one entry, with what each says.
+    expect(items.filter((item) => item.kind === "entry").map((item) => item.kind === "entry" && item.values)).toEqual([
+      { line1: "12 St James's Square", city: "London" },
+      { employer: "analytical engines", title: "Analyst", location: "London" },
+      { employer: "Difference Works", title: "Engineer" },
+    ]);
   });
 
   it("adds a document unless the same file, by name, size, and bytes, is stored or came earlier in the file", () => {
@@ -90,13 +95,65 @@ describe("the same entry, told by its identity", () => {
   const stored = normalizeProfile(JSON.parse(transferFixture("backup.json")).profile);
   const resume = fromJsonResume(JSON.parse(transferFixture("resume.json")));
 
-  it("names an entry by its identity fields, and none when one is missing", () => {
-    expect(entryIdentity("employment", { employer: "Halden", title: "Engineer", startDate: "2021-04", location: "London" })).toEqual({ employer: "Halden", title: "Engineer", startDate: "2021-04" });
-    expect(entryIdentity("employment", { employer: "Halden", title: "Engineer" })).toBeUndefined();
-    expect(entryIdentity("education", { institution: "Westmere", degree: "BSc", startDate: "2013-09" })).toEqual({ institution: "Westmere", degree: "BSc", startDate: "2013-09" });
-    expect(entryIdentity("education", { institution: "Westmere", fieldOfStudy: "Maths" })).toEqual({ institution: "Westmere", fieldOfStudy: "Maths" });
-    expect(entryIdentity("address", { line1: "27 Quillon Lane", postalCode: "N1 9GU", city: "London" })).toEqual({ line1: "27 Quillon Lane", postalCode: "N1 9GU" });
-    expect(entryIdentity("address", { line1: "27 Quillon Lane", city: "London" })).toEqual({ line1: "27 Quillon Lane", city: "London" });
+  it("matches an address by street and postal code, else street and city, and lets the first set both hold decide", () => {
+    const street = { line1: "27 Quillon Lane", city: "London" };
+    expect(sharedIdentity("address", street, { ...street, postalCode: "N1 9GU" })).toEqual({ line1: "27 Quillon Lane", city: "London" });
+    expect(sharedIdentity("address", { ...street, postalCode: "N1 9GU" }, { line1: "27 quillon lane", postalCode: "n1 9gu" })).toEqual({ line1: "27 Quillon Lane", postalCode: "N1 9GU" });
+    // Both have a postal code and they differ: not the same address, whatever the city says.
+    expect(sharedIdentity("address", { ...street, postalCode: "N1 9GU" }, { ...street, postalCode: "E2 7DD" })).toBeUndefined();
+    expect(sharedIdentity("address", { line1: "27 Quillon Lane" }, street)).toBeUndefined();
+  });
+
+  it("matches a school by institution, degree, and start, else institution and degree, else institution and field", () => {
+    const school = { institution: "Westmere College", degree: "Bachelor of Science" };
+    expect(sharedIdentity("education", school, { ...school, startDate: "2013-09" })).toEqual(school);
+    expect(sharedIdentity("education", { ...school, startDate: "2013-09" }, { ...school, startDate: "2019-09" })).toBeUndefined();
+    expect(sharedIdentity("education", { institution: "Westmere College", fieldOfStudy: "Mathematics" }, { ...school, startDate: "2013-09", fieldOfStudy: "Mathematics" })).toEqual({
+      institution: "Westmere College",
+      fieldOfStudy: "Mathematics",
+    });
+    // Nothing but the institution in common is not enough: one place, two courses.
+    expect(sharedIdentity("education", { institution: "Westmere College", fieldOfStudy: "Mathematics" }, { ...school, startDate: "2013-09" })).toBeUndefined();
+  });
+
+  it("matches a job by employer, title, and start, and by employer and title only when neither has a start", () => {
+    const job = { employer: "Halden Cartography", title: "Engineer" };
+    expect(sharedIdentity("employment", { ...job, startDate: "2021-04" }, { ...job, startDate: "2021-04", location: "London" })).toEqual({ ...job, startDate: "2021-04" });
+    expect(sharedIdentity("employment", job, { ...job, location: "London" })).toEqual(job);
+    // Two stints in one role stay two, and a stint with a start is not assumed to be one without.
+    expect(sharedIdentity("employment", { ...job, startDate: "2016-01" }, { ...job, startDate: "2021-04" })).toBeUndefined();
+    expect(sharedIdentity("employment", job, { ...job, startDate: "2021-04" })).toBeUndefined();
+  });
+
+  it("fills in a stored address that lacked a postal code, and finds it again by the fields that matched", () => {
+    const stored = normalizeProfile({ address: [{ line1: "27 Quillon Lane", city: "London" }] });
+    const items = proposeImport(stored, { profile: normalizeProfile({ address: [{ line1: "27 Quillon Lane", city: "London", postalCode: "N1 9GU" }] }), documents: [] });
+    expect(items).toEqual([{ id: "fill:address:0", kind: "fill", section: "address", match: { line1: "27 Quillon Lane", city: "London" }, values: { postalCode: "N1 9GU" } }]);
+    const moved = normalizeProfile({ address: [{ line1: "1 Other Road", city: "Leeds" }, ...stored.address] });
+    expect(applyImport(moved, items).profile.address).toEqual([{ line1: "1 Other Road", city: "Leeds" }, { line1: "27 Quillon Lane", city: "London", postalCode: "N1 9GU" }]);
+  });
+
+  it("lets only the first entry of a file fill a stored entry both match", () => {
+    const stored = normalizeProfile({ employment: [{ employer: "Halden Cartography", title: "Engineer", startDate: "2021-04" }] });
+    const twice = normalizeProfile({
+      employment: [
+        { employer: "Halden Cartography", title: "Engineer", startDate: "2021-04", location: "London" },
+        { employer: "Halden Cartography", title: "Engineer", startDate: "2021-04", location: "Leeds" },
+      ],
+    });
+    expect(proposeImport(stored, { profile: twice, documents: [] }).map((item) => [item.id, item.kind === "fill" && item.values])).toEqual([["fill:employment:0", { location: "London" }]]);
+  });
+
+  it("fills in, never adds twice, a job saved elsewhere between the review and the import", () => {
+    const empty = normalizeProfile({});
+    const items = proposeImport(empty, { profile: normalizeProfile({ employment: [{ employer: "Halden Cartography", title: "Engineer", startDate: "2021-04", location: "London" }] }), documents: [] });
+    expect(items.map((item) => item.kind)).toEqual(["entry"]);
+    const savedSince = normalizeProfile({ employment: [{ employer: "Halden Cartography", title: "Engineer", startDate: "2021-04", description: "Maps." }] });
+    const { profile, outcome } = applyImport(savedSince, items);
+    expect(profile.employment).toEqual([{ employer: "Halden Cartography", title: "Engineer", startDate: "2021-04", description: "Maps.", location: "London" }]);
+    expect(outcome).toEqual({ added: 0, changed: 1, skipped: 0 });
+    // Nothing left to fill: skipped, still never a second copy.
+    expect(applyImport(profile, items)).toMatchObject({ outcome: { added: 0, changed: 0, skipped: 1 }, profile: { employment: [{}] } });
   });
 
   it("fills in what a stored entry lacks from the same person's resume, rather than adding the job, school, or address twice", () => {

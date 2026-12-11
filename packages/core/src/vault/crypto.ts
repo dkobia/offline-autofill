@@ -201,7 +201,6 @@ export interface PassphraseSealed {
   data: string;
 }
 
-/** Well-formed passphrase-sealed data: iterations in range, a salt and an IV of the right size, and base64 data at least a GCM tag long. */
 /** The PBKDF2 iteration counts a sealed file may name. */
 export interface IterationRange {
   min: number;
@@ -216,6 +215,7 @@ export interface IterationRange {
  */
 export const SEALED_ITERATIONS: IterationRange = { min: 100_000, max: 2 * PBKDF2_ITERATIONS };
 
+/** Well-formed passphrase-sealed data: iterations in range, a salt and an IV of the right size, and base64 data at least a GCM tag long. */
 export function isPassphraseSealed(value: unknown, iterations: IterationRange = SEALED_ITERATIONS): value is PassphraseSealed {
   if (typeof value !== "object" || value === null) {
     return false;

@@ -4,7 +4,7 @@
 // vocabulary has a place for; everything else in the file is ignored.
 
 import { normalizeProfile, type Profile, type SectionValues } from "../profile/schema";
-import { countryName, linkKind, monthOf, splitName, textOf } from "./shape";
+import { countryName, isWebUrl, linkKind, monthOf, profileLinkFor, splitName, textOf } from "./shape";
 
 function objectOf(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -38,13 +38,12 @@ function profileUrl(network: string, entry: Record<string, unknown>): { kind: "l
   if (!kind) {
     return undefined;
   }
-  if (url) {
+  if (url && isWebUrl(url)) {
     return { kind, url };
   }
-  if (username) {
-    return { kind, url: kind === "linkedin" ? `https://www.linkedin.com/in/${username}` : `https://github.com/${username}` };
-  }
-  return undefined;
+  // A user name, shaped as vcard.ts shapes one: "@name" is the name, and anything a name cannot be is no link.
+  const fromName = username ? profileLinkFor(kind, username) : undefined;
+  return fromName ? { kind, url: fromName } : undefined;
 }
 
 /** A work entry's description: its summary, then its highlights one per line. */

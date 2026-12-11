@@ -30,9 +30,9 @@ export type ImportItem =
   | { id: string; kind: "entry"; section: RepeatingSectionId; values: SectionValues }
   /**
    * Fields a stored entry lacks, from the same entry in the file (told by
-   * `entryIdentity`): `match` is the stored entry's identity fields, to find
-   * it again; `differing` names the fields both hold with other values, which
-   * are left alone.
+   * `sharedIdentity`): `match` is the stored entry's values for the identity
+   * fields that matched, to find it again; `differing` names the fields both
+   * hold with other values, which are left alone.
    */
   | { id: string; kind: "fill"; section: RepeatingSectionId; match: SectionValues; values: SectionValues; differing?: string[] }
   /** A saved answer: added, or its answer changed from `current`. */
@@ -64,37 +64,94 @@ function covers(existing: SectionValues, incoming: SectionValues): boolean {
   return Object.entries(incoming).every(([field, value]) => existing[field] !== undefined && foldValue(existing[field]!) === foldValue(value));
 }
 
-/**
- * The fields that tell an entry apart from another of its section, or
- * undefined when the entry lacks them: a job by its employer, title, and
- * start; a school by its institution, degree, and start, or by its
- * institution and field when it names no degree; an address by its street
- * and postal code, or its street and city when it has no postal code.
- */
-const IDENTITY: Record<RepeatingSectionId, (values: SectionValues) => string[]> = {
-  employment: () => ["employer", "title", "startDate"],
-  education: (values) => (values.degree !== undefined ? ["institution", "degree", "startDate"] : ["institution", "fieldOfStudy"]),
-  address: (values) => (values.postalCode !== undefined ? ["line1", "postalCode"] : ["line1", "city"]),
-};
-
-/** An entry's identity fields and their values, or undefined when it lacks one of them. */
-export function entryIdentity(section: RepeatingSectionId, values: SectionValues): SectionValues | undefined {
-  const fields = IDENTITY[section](values);
-  if (fields.some((field) => values[field] === undefined)) {
-    return undefined;
-  }
-  return Object.fromEntries(fields.map((field) => [field, values[field]!]));
+/** Fields that, all present on both entries and equal, make them the same entry. */
+interface IdentitySet {
+  fields: readonly string[];
+  /** The set holds only when neither entry has this field. */
+  absentOnBoth?: string;
 }
 
-/** Whether two entries are the same entry: the same identity fields, each equal folded. */
-function sameEntry(section: RepeatingSectionId, a: SectionValues, b: SectionValues): boolean {
-  const left = entryIdentity(section, a);
-  const right = entryIdentity(section, b);
-  if (!left || !right) {
+/**
+ * What tells an entry apart from another of its section, most telling
+ * first. The first set both entries hold decides: equal, they are the same
+ * entry; different, they are not (two jobs at one employer with different
+ * starts stay two). A later set is consulted only when one side lacks a
+ * field of an earlier one, so a stored address without a postal code still
+ * matches the same street and city with one.
+ *
+ * - An address: street and postal code, else street and city.
+ * - A school: institution, degree, and start; else institution and degree;
+ *   else institution and field of study.
+ * - A job: employer, title, and start; else employer and title, but only
+ *   when neither has a start, since a job with a start and one without may
+ *   be two stints in the same role.
+ */
+const IDENTITY: Record<RepeatingSectionId, readonly IdentitySet[]> = {
+  address: [{ fields: ["line1", "postalCode"] }, { fields: ["line1", "city"] }],
+  education: [{ fields: ["institution", "degree", "startDate"] }, { fields: ["institution", "degree"] }, { fields: ["institution", "fieldOfStudy"] }],
+  employment: [{ fields: ["employer", "title", "startDate"] }, { fields: ["employer", "title"], absentOnBoth: "startDate" }],
+};
+
+function holds(set: IdentitySet, a: SectionValues, b: SectionValues): boolean {
+  if (set.absentOnBoth !== undefined && (a[set.absentOnBoth] !== undefined || b[set.absentOnBoth] !== undefined)) {
     return false;
   }
-  const fields = Object.keys(left);
-  return fields.length === Object.keys(right).length && fields.every((field) => right[field] !== undefined && foldValue(left[field]!) === foldValue(right[field]!));
+  return set.fields.every((field) => a[field] !== undefined && b[field] !== undefined);
+}
+
+function equalOn(fields: readonly string[], a: SectionValues, b: SectionValues): boolean {
+  return fields.every((field) => a[field] !== undefined && b[field] !== undefined && foldValue(a[field]!) === foldValue(b[field]!));
+}
+
+/**
+ * Whether two entries are the same entry, by the first identity set both
+ * hold (see IDENTITY): `stored`'s values for that set's fields, or undefined
+ * when no set is held by both or the one that decides differs.
+ */
+export function sharedIdentity(section: RepeatingSectionId, stored: SectionValues, incoming: SectionValues): SectionValues | undefined {
+  for (const set of IDENTITY[section]) {
+    if (!holds(set, stored, incoming)) {
+      continue;
+    }
+    return equalOn(set.fields, stored, incoming) ? Object.fromEntries(set.fields.map((field) => [field, stored[field]!])) : undefined;
+  }
+  return undefined;
+}
+
+/** The entry a fill-in's `match` names: one equal on those fields, under the set they make (a start-less job match needs a start-less entry). */
+function findMatched(section: RepeatingSectionId, entries: readonly SectionValues[], match: SectionValues): SectionValues | undefined {
+  const fields = Object.keys(match).sort();
+  const set = IDENTITY[section].find((candidate) => candidate.fields.length === fields.length && [...candidate.fields].sort().every((field, index) => field === fields[index]));
+  if (!set) {
+    return undefined;
+  }
+  return entries.find((entry) => holds(set, entry, match) && equalOn(set.fields, entry, match));
+}
+
+/** The fields `incoming` would add to `stored` (those it lacks), and the ones both hold with other values. */
+function fillOf(stored: SectionValues, incoming: SectionValues): { missing: SectionValues; differing: string[] } {
+  const missing: SectionValues = {};
+  const differing: string[] = [];
+  for (const [field, value] of Object.entries(incoming)) {
+    if (stored[field] === undefined) {
+      missing[field] = value;
+    } else if (foldValue(stored[field]!) !== foldValue(value)) {
+      differing.push(field);
+    }
+  }
+  return { missing, differing };
+}
+
+/** Fills the fields of `entry` that are still empty from `values`; how many it filled. */
+function fillIn(entry: SectionValues, values: SectionValues): number {
+  let filled = 0;
+  for (const [field, value] of Object.entries(values)) {
+    if (entry[field] === undefined) {
+      entry[field] = value;
+      filled += 1;
+    }
+  }
+  return filled;
 }
 
 function answersByQuestion(answers: readonly SavedAnswer[]): Map<string, SavedAnswer> {
@@ -123,38 +180,49 @@ export function proposeImport(current: Profile, incoming: { profile: Profile; do
     if (section.repeating) {
       const id = section.id as RepeatingSectionId;
       const kept: SectionValues[] = [...profile[id]];
+      // One item per entry: a stored entry's fill-in, or a new entry's addition. A later entry of the file
+      // that is the same entry adds only what that item still lacks to it, so two items never fill one entry.
+      const fills = new Map<SectionValues, Extract<ImportItem, { kind: "fill" }> | null>();
+      const additions: Extract<ImportItem, { kind: "entry" }>[] = [];
       next[id].forEach((values, index) => {
         if (kept.some((existing) => covers(existing, values))) {
           return;
         }
-        const same = profile[id].find((existing) => sameEntry(id, existing, values));
-        if (same) {
+        const stored = profile[id].find((existing) => sharedIdentity(id, existing, values) !== undefined);
+        if (stored) {
           // The same entry, holding more or other: only what the stored one lacks is offered.
-          const missing: SectionValues = {};
-          const differing: string[] = [];
-          for (const [field, value] of Object.entries(values)) {
-            if (same[field] === undefined) {
-              missing[field] = value;
-            } else if (foldValue(same[field]!) !== foldValue(value)) {
-              differing.push(field);
-            }
+          const { missing, differing } = fillOf(stored, values);
+          const earlier = fills.get(stored);
+          if (earlier) {
+            fillIn(earlier.values, missing);
+            return;
+          }
+          if (earlier === null && Object.keys(missing).length === 0) {
+            return;
           }
           if (Object.keys(missing).length > 0) {
-            const item: ImportItem = { id: `fill:${id}:${index}`, kind: "fill", section: id, match: entryIdentity(id, same)!, values: missing };
+            const item: ImportItem = { id: `fill:${id}:${index}`, kind: "fill", section: id, match: sharedIdentity(id, stored, values)!, values: missing };
             if (differing.length > 0) {
               item.differing = differing;
             }
             items.push(item);
+            fills.set(stored, item);
+          } else {
+            fills.set(stored, null);
           }
           kept.push(values);
           return;
         }
-        if (kept.some((existing) => sameEntry(id, existing, values))) {
-          // The same entry twice in the file: the first stands.
+        const addition = additions.find((item) => sharedIdentity(id, item.values, values) !== undefined);
+        if (addition) {
+          // The same new entry twice in the file: the first stands, with what only the later one says.
+          fillIn(addition.values, values);
           return;
         }
-        kept.push(values);
-        items.push({ id: `entry:${id}:${index}`, kind: "entry", section: id, values });
+        const item: Extract<ImportItem, { kind: "entry" }> = { id: `entry:${id}:${index}`, kind: "entry", section: id, values: { ...values } };
+        kept.push(item.values);
+        additions.push(item);
+        items.push(item);
       });
       continue;
     }
@@ -264,12 +332,23 @@ export function applyImport(current: Profile, chosen: readonly ImportItem[]): { 
         break;
       }
       case "entry": {
-        const values = isRepeatingSection(item.section) ? entryValues(item.section, item.values) : undefined;
-        if (!values || !isRepeatingSection(item.section) || next[item.section].some((existing) => covers(existing, values))) {
+        const section = isRepeatingSection(item.section) ? item.section : undefined;
+        const values = section ? entryValues(section, item.values) : undefined;
+        if (!section || !values || next[section].some((existing) => covers(existing, values))) {
           outcome.skipped += 1;
           break;
         }
-        next[item.section].push(values);
+        // The same entry saved since the review (another panel, an earlier import): filled in, never added twice.
+        const same = next[section].find((existing) => sharedIdentity(section, existing, values) !== undefined);
+        if (same) {
+          if (fillIn(same, values) > 0) {
+            outcome.changed += 1;
+          } else {
+            outcome.skipped += 1;
+          }
+          break;
+        }
+        next[section].push(values);
         outcome.added += 1;
         break;
       }
@@ -277,18 +356,10 @@ export function applyImport(current: Profile, chosen: readonly ImportItem[]): { 
         const section = isRepeatingSection(item.section) ? item.section : undefined;
         const match = section ? entryValues(section, item.match) : undefined;
         const values = section ? entryValues(section, item.values) : undefined;
-        // The same entry, found again by its identity: it may have moved since the review.
-        const entry = section && match && values ? next[section].find((existing) => sameEntry(section, existing, match)) : undefined;
-        let filled = 0;
-        if (entry && values) {
-          for (const [field, value] of Object.entries(values)) {
-            // Only a field still empty: one filled in since the review is left as it is.
-            if (entry[field] === undefined) {
-              entry[field] = value;
-              filled += 1;
-            }
-          }
-        }
+        // The same entry, found again by the fields that matched: it may have moved since the review.
+        const entry = section && match && values ? findMatched(section, next[section], match) : undefined;
+        // Only fields still empty: one filled in since the review is left as it is.
+        const filled = entry && values ? fillIn(entry, values) : 0;
         if (filled > 0) {
           outcome.changed += 1;
         } else {

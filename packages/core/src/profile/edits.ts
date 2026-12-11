@@ -81,8 +81,9 @@ function mergeAnswers(base: SavedAnswer[], mine: SavedAnswer[], theirs: SavedAns
       answers.push(result.value);
     }
   }
-  // One answer per question: the same question added on both sides, under two ids, is a conflict; the user's stays.
-  const mineIds = new Set(mine.map((saved) => saved.id));
+  // One answer per question: the same question on both sides, under two ids, is a conflict, and the user's stays.
+  // The user's are only the answers the user added or changed: one the editor merely still holds is the other side's to keep or lose.
+  const mineIds = new Set([...m.keys()].filter((id) => !same(m.get(id), b.get(id))));
   const kept: SavedAnswer[] = [];
   for (const saved of answers) {
     const twin = answers.find((other) => other !== saved && foldQuestion(other.question) === foldQuestion(saved.question));

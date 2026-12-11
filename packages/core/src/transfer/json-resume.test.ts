@@ -57,6 +57,15 @@ describe("JSON Resume", () => {
     expect(JSON.stringify(profile)).not.toContain("social.example");
   });
 
+  it("builds a profile link from a user name as a vCard's is built: an @ dropped, a name that cannot be one refused", () => {
+    const link = (network: string, entry: object) => fromJsonResume({ basics: { name: "Rowan Ashby", profiles: [{ network, ...entry }] } }).contact;
+    expect(link("GitHub", { username: "@rowanashby" })).toEqual({ github: "https://github.com/rowanashby" });
+    expect(link("LinkedIn", { username: "  @rowan-ashby " })).toEqual({ linkedin: "https://www.linkedin.com/in/rowan-ashby" });
+    expect(link("GitHub", { username: "rowan ashby/../x" })).toEqual({});
+    // A url that is no web address gives way to the user name.
+    expect(link("GitHub", { url: "x-apple:rowanashby", username: "rowanashby" })).toEqual({ github: "https://github.com/rowanashby" });
+  });
+
   it("drops a country code that names no country, and an address it leaves empty", () => {
     expect(fromJsonResume({ basics: { name: "Rowan Ashby", location: { countryCode: "ZZ" } } }).address).toEqual([]);
     expect(fromJsonResume({ basics: { location: { city: "London", countryCode: "QQ" } } }).address).toEqual([{ city: "London" }]);

@@ -260,7 +260,7 @@ export { fromVCard, isVCard } from "./transfer/vcard";
 export { detectImport, readImport, type DetectedImport, type ImportedData, type ImportSource } from "./transfer/detect";
 export {
   proposeImport,
-  entryIdentity,
+  sharedIdentity,
   applyImport,
   sameDocument,
   importItemSection,

@@ -54,7 +54,7 @@
     - `read-import` only proposes and holds nothing; `apply-import` writes only the ticked items, re-checked under the profile lock against what was shown, so an entry is added and never overwrites, and a field changes only if it still holds the value the review showed.
       Documents are stored through the intent and orphan protocol under the document lock, deduplicated by name, size, and bytes.
       Once the profile is written, the answer is `ok` with the merged profile, whatever happens to the documents after it.
-    - An entry that is the same job, school, or address as a stored one (`entryIdentity`) is proposed as a "fill in" that adds only the fields the stored entry lacks; it never adds the entry twice and never overwrites a value it holds.
+    - An entry that is the same job, school, or address as a stored one (`sharedIdentity`: the first identity set both hold decides) is proposed as a "fill in" that adds only the fields the stored entry lacks; it never adds the entry twice, at review or at apply, and never overwrites a value it holds.
     - Imported values over the caps in `transfer/limits.ts` are left out whole and listed under "Left out"; an empty file says it holds nothing, not that the profile already holds it.
     - The parsers (`transfer/`) are hand-written and rules-only, read only the profile's vocabulary, and shape dates as the profile stores them; nothing imported reaches a prompt.
     - Export and import are refused while the profile editor holds unsaved changes.

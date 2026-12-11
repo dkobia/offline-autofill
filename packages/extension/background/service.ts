@@ -34,6 +34,7 @@ import {
   applyAnswers,
   applyImport,
   buildBackup,
+  type PlainBackup,
   normalizeBackupDocuments,
   utf8ByteLength,
   passphraseAcceptable,
@@ -62,6 +63,7 @@ import {
   normalizeDocuments,
   normalizeProfile,
   mergeProfileEdits,
+  RecordUnreadable,
   normalizeSiteMappings,
   outlineForm,
   planFill,
@@ -704,25 +706,43 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     }
     const exportedAt = new Date(clock()).toISOString();
     let leftOut = 0;
-    const backup = await withProfileLock(() =>
-      includeDocuments
-        ? withDocumentLock(async () => {
-            const profile = await loadProfile();
-            const documents: BackupDocument[] = [];
-            for (const document of await loadDocuments()) {
-              const data = await vault.read(documentDataKey(document.id));
-              // Judged as an import would judge it: bytes missing, damaged, or over the cap are left out, and said so.
-              const { documents: readable } = normalizeBackupDocuments([{ ...document, data }]);
-              if (typeof data === "string" && readable.length === 1) {
-                documents.push({ ...document, data });
-              } else {
-                leftOut += 1;
+    /** A document's bytes, or undefined when its sealed record cannot be opened: one damaged file never sinks the export. */
+    const readBytes = async (id: string): Promise<unknown> => {
+      try {
+        return await vault.read(documentDataKey(id));
+      } catch (error) {
+        if (error instanceof RecordUnreadable) {
+          return undefined;
+        }
+        throw error;
+      }
+    };
+    let backup: PlainBackup;
+    try {
+      backup = await withProfileLock(() =>
+        includeDocuments
+          ? withDocumentLock(async () => {
+              const profile = await loadProfile();
+              const documents: BackupDocument[] = [];
+              for (const document of await loadDocuments()) {
+                const data = await readBytes(document.id);
+                // Judged as an import would judge it: bytes missing, unreadable, damaged, or over the cap are left out, and said so.
+                const { documents: readable } = normalizeBackupDocuments([{ ...document, data }]);
+                if (typeof data === "string" && readable.length === 1) {
+                  documents.push({ ...document, data });
+                } else {
+                  leftOut += 1;
+                }
               }
-            }
-            return buildBackup(profile, documents, exportedAt);
-          })
-        : loadProfile().then((profile) => buildBackup(profile, undefined, exportedAt)),
-    );
+              return buildBackup(profile, documents, exportedAt);
+            })
+          : loadProfile().then((profile) => buildBackup(profile, undefined, exportedAt)),
+      );
+    } catch (error) {
+      // A lock is the caller's to answer; anything else (storage failing, the profile itself unreadable) is said, never a silent no-answer.
+      rethrowLocked(error);
+      return { ok: false, error: "storage", message: `Couldn’t read your profile to export it: ${errorText(error)}` };
+    }
     const tooLarge = (): ExportProfileResponse => ({
       ok: false,
       error: "too-large",

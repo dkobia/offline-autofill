@@ -67,6 +67,31 @@ describe("mergeProfileEdits", () => {
     expect(profile.answers.filter((saved) => saved.question.startsWith("Pronouns")).map((saved) => saved.id)).toEqual(["m1"]);
   });
 
+  it("keeps the user's new answer when the other side renamed an old one to the same question", () => {
+    const old = normalizeProfile({ answers: [{ id: "a", question: "Your pronouns", answer: "she/her" }] });
+    const theirs = normalizeProfile({ answers: [{ id: "a", question: "Pronouns", answer: "she/her" }] });
+    const mine = normalizeProfile({ answers: [...old.answers, { id: "m", question: "Pronouns", answer: "she/they" }] });
+    const merged = mergeProfileEdits(old, mine, theirs);
+    expect(merged.conflicts).toEqual(["answers"]);
+    expect(merged.profile.answers).toEqual([{ id: "m", question: "Pronouns", answer: "she/they" }]);
+    // Saved again on the stored profile, the user's answer stands.
+    expect(mergeProfileEdits(theirs, merged.profile, theirs)).toEqual({ profile: merged.profile, conflicts: [] });
+  });
+
+  it("keeps the user's rename when both sides renamed different answers to the same question, wherever it sits in the list", () => {
+    const old = normalizeProfile({
+      answers: [
+        { id: "a", question: "Start date", answer: "June" },
+        { id: "b", question: "When can you start", answer: "In a month" },
+      ],
+    });
+    const theirs = normalizeProfile({ answers: [{ ...old.answers[0]!, question: "Earliest start" }, old.answers[1]!] });
+    const mine = normalizeProfile({ answers: [old.answers[0]!, { ...old.answers[1]!, question: "Earliest start" }] });
+    const merged = mergeProfileEdits(old, mine, theirs);
+    expect(merged.conflicts).toEqual(["answers"]);
+    expect(merged.profile.answers).toEqual([{ id: "b", question: "Earliest start", answer: "In a month" }]);
+  });
+
   it("treats a blank entry the editor holds as no change", () => {
     const mine = { ...base, address: [{}] };
     const theirs = normalizeProfile({ ...base, address: [{ line1: "27 Quillon Lane" }] });

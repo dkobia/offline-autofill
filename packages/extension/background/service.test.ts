@@ -1209,6 +1209,34 @@ describe("backup and import", () => {
     expect("leftOut" in (await exported(h, { includeDocuments: false }))).toBe(false);
   });
 
+  it("leaves out a sealed document that cannot be opened, rather than failing the whole export", async () => {
+    const h = await stocked();
+    const second = (await h.send({ type: "add-document", document: { ...cv, fileName: "cover.pdf", kind: "cover-letter" } })) as AddDocumentResponse;
+    if (!second.ok) throw new Error(second.message);
+    await h.send({ type: "vault-enable", passphrase: "correct horse" });
+    const keys = [...h.storage.keys()].filter((key) => key.startsWith("document:"));
+    // One record sealed under the other's key: its tag no longer checks out.
+    h.storage.set(keys[0]!, h.storage.get(keys[1]!));
+    const file = await exported(h, { includeDocuments: true });
+    expect(file.leftOut).toBe(1);
+    expect((JSON.parse(file.text) as { documents: unknown[] }).documents).toHaveLength(1);
+  });
+
+  it("answers a storage failure during the export's reads, never nothing", async () => {
+    const h = await stocked();
+    const get = h.platform.getSetting;
+    h.platform.getSetting = async (key, fallback) => {
+      if (key === DOCUMENTS_KEY) throw new Error("disk on fire");
+      return get(key, fallback);
+    };
+    expect(await h.send({ type: "export-profile", includeDocuments: true })).toEqual({
+      ok: false,
+      error: "storage",
+      message: "Couldn’t read your profile to export it: disk on fire",
+    });
+    h.platform.getSetting = get;
+  });
+
   it("serializes imports with every other profile write, so two at once both land", async () => {
     const h = harness("contact-form.html");
     await h.send({ type: "save-profile", profile });

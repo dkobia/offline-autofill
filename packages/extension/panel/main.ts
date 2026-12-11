@@ -398,8 +398,13 @@ for (const tab of el.tabs) {
 
 /** The user chose a view: the tab shows it chosen, and the view or, while locked, the unlock view shows. */
 function showView(viewId: ViewId): void {
+  const switched = viewId !== requestedView;
   requestedView = viewId;
   paintView();
+  if (switched) {
+    // The views share one scroller: a new view starts at its top, not where the last one was left.
+    document.querySelector("main")?.scrollTo({ top: 0 });
+  }
   if (viewId === "settings-view") {
     // A fill since the last look may have remembered a site.
     void loadSites();
@@ -1712,15 +1717,43 @@ function endConflict(): void {
   el.loadSavedProfileButton.hidden = true;
 }
 
-el.loadSavedProfileButton.addEventListener("click", () => {
-  // The edits go; the profile as stored (the conflict's answer, the editor's base now) comes back.
-  adoptProfile(profileBase);
+el.loadSavedProfileButton.addEventListener("click", () => void loadSavedProfile());
+
+/** Drops the edits for the profile as stored now (read again: another window may have saved since the conflict). */
+async function loadSavedProfile(): Promise<void> {
+  if (state.busy) {
+    return;
+  }
+  setBusy(true);
+  const sent = protectedGen;
+  let response: GetProfileResponse | LockedResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "get-profile" })) as GetProfileResponse | LockedResponse | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    setBusy(false);
+  }
+  if (isLocked(response)) {
+    // The edits stay, as on any lock; the unlock brings the stored profile back beside them.
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    return;
+  }
+  if (!response) {
+    showStatus(el.profileStatus, "Couldn’t load the saved profile. Reload the extension and try again.", "error");
+    focusStatus(el.profileStatus);
+    return;
+  }
+  adoptProfile(normalizeProfile(response.profile));
   state = profileClean(state);
   renderProfile();
   renderOffer();
   el.profileStatus.hidden = true;
   el.saveProfileButton.focus();
-});
+}
 
 // ---- Following writes made elsewhere --------------------------------------------------
 
@@ -1950,7 +1983,10 @@ async function runExport(): Promise<void> {
   }
   if (isLocked(response)) {
     meetLock(sent);
-    showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    // Only while still locked: another panel may have erased or unlocked since this was sent.
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    }
     return;
   }
   if (!answerApplies(sent, protectedGen, vaultState)) {
@@ -2027,7 +2063,17 @@ function dropImportFile(): void {
 /** Sends the picked file for review; a protected backup asks for its passphrase first. Nothing is written. */
 async function runReadImport(passphrase: string | undefined): Promise<void> {
   const file = importFile;
-  if (!file || !startTransfer("read-import")) {
+  if (!file) {
+    return;
+  }
+  if (!startTransfer("read-import")) {
+    // It cannot start (the editor took changes while the file was picked or read): the file's text, and any
+    // passphrase typed for it, go now rather than wait in memory for a pick that replaces them.
+    const asked = !el.importPassphraseForm.hidden;
+    dropImportFile();
+    if (asked) {
+      el.importButton.focus();
+    }
     return;
   }
   // Emptied as it is sent: the passphrase is kept nowhere.
@@ -2048,7 +2094,10 @@ async function runReadImport(passphrase: string | undefined): Promise<void> {
   }
   if (isLocked(response)) {
     meetLock(sent);
-    showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    // Only while still locked: another panel may have erased or unlocked since this was sent.
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    }
     return;
   }
   if (!answerApplies(sent, protectedGen, vaultState) || importFile !== file) {
@@ -2235,14 +2284,19 @@ async function runApplyImport(): Promise<void> {
   }
   if (isLocked(response)) {
     meetLock(sent);
-    showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    // Only while still locked: another panel may have erased or unlocked since this was sent.
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    }
     return;
   }
   if (response?.ok && response.lockedAfterProfile) {
     // The profile was merged, then the extension locked: meet the lock (which
     // drops the review), say what landed, and let the unlock read it back.
     meetLock(sent);
-    showStatus(el.transferStatus, appliedStatus(response).text, "error");
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, appliedStatus(response).text, "error");
+    }
     return;
   }
   if (!answerApplies(sent, protectedGen, vaultState) || importReview !== review) {
@@ -2264,6 +2318,8 @@ async function runApplyImport(): Promise<void> {
     documents = normalizeDocuments(response.documents);
     renderDocuments();
   }
+  // Whatever the documents did, the profile changed: the encryption offer and the fill view's empty sentence follow it.
+  renderOffer();
   leaveImport();
   const status = appliedStatus(response);
   showStatus(el.transferStatus, status.text, status.tone);

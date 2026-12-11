@@ -64,7 +64,6 @@ export function dayOf(raw: unknown): string | undefined {
 
 export type LinkKind = "linkedin" | "github" | "website";
 
-/** Which contact field a link belongs in, by its host. */
 /** Whether a text is a web address a person could open: http or https, with a host. Anything else (`x-apple:jdoe`, a bare name) is not a link the profile keeps. */
 export function isWebUrl(text: string): boolean {
   return /^https?:\/\/[^\s/?#]+\.[^\s/?#]+/i.test(text.trim());
@@ -79,6 +78,7 @@ export function profileLinkFor(kind: "linkedin" | "github", username: string): s
   return kind === "linkedin" ? `https://www.linkedin.com/in/${name}` : `https://github.com/${name}`;
 }
 
+/** Which contact field a link belongs in, by its host. */
 export function linkKind(url: string): LinkKind {
   const host = url
     .trim()

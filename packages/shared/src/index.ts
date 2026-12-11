@@ -229,8 +229,10 @@ export interface LockedResponse {
 
 export type ExportErrorCode = "weak-passphrase" | "too-large" | "storage";
 
-/** A backup file to save: its name and its text. Never stored by the extension. */
-/** `leftOut` counts the documents whose bytes could not be read or would be refused on import, so the file goes without them. */
+/**
+ * A backup file to save: its name and its text. Never stored by the extension.
+ * `leftOut` counts the documents whose bytes could not be read or would be refused on import, so the file goes without them.
+ */
 export type ExportProfileResponse =
   | { ok: true; fileName: string; text: string; leftOut?: number }
   | { ok: false; error: ExportErrorCode; message: string };
