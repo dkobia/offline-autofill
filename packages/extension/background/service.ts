@@ -136,8 +136,9 @@ interface SignedRef {
 }
 
 /**
- * What the background keeps of a tab's last scan: the fields and uploads,
- * how each is signed, and how each was mapped. No value: the plan's values
+ * What the background keeps of a tab's last scan: how each field and
+ * upload is signed, how each was mapped, which rows the plan offered, and
+ * whether a fill ran. An assignment reads the page again. No value: the plan's values
  * go to the panel and are not kept here. Lives and dies with the service
  * worker; an assignment after it is gone asks for a new scan.
  */
@@ -890,6 +891,8 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         entries.push({ host: sign.host, entry: { target: sign.target, signature: sign.signature, ordinal: sign.ordinal, key: mapping.key, entry: mapping.entry, source: "model" } });
       } else if (firstFill && mapping.recalled && state.offered.has(ref) && !requested.has(ref)) {
         unticked.push({ host: sign.host, item: sign });
+        // Forgotten now: a later fill of this scan that writes the row learns it again.
+        state.mapped.set(ref, { key: mapping.key, entry: mapping.entry, source: mapping.source });
       }
     }
     await remember(entries);

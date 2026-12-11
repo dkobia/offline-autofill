@@ -84,7 +84,7 @@ Each field of a "Not recognized" list carries the keys it may take (`assignableK
 After a fill, the background remembers the model's mappings whose fields were written; the rules' own mappings are never remembered, so a fix to the rules takes effect.
 An entry is the frame's hostname, the field's signature (type, name, id, label, section; generated ids dropped; an ordinal tells identical fields apart), and the key: never a value and never a ref.
 On a scan, `recallMappings` matches them to the page, and `resolveMappings` / `resolveUploads` apply them in order: the user's choices beat the rules, the rules, the model's kept mappings for what the rules left, then the model; each is checked against the field as any mapping is.
-The background keeps each tab's last scan in memory (fields, signatures, how each was mapped) for the assignment and the fill; a worker restart loses it and the panel asks for a new scan.
+The background keeps each tab's last scan in memory (signatures, how each item was mapped, the rows the plan offered) for the assignment and the fill, and an assignment reads the page again; a worker restart loses it and the panel asks for a new scan.
 Settings lists the sites and forgets one or all (`list-site-mappings`, `clear-site-mappings`).
 
 Beside the fill pipeline, the form summary (`summary/`) tells the user what the form is.

@@ -1290,6 +1290,26 @@ describe("fields assigned by hand and remembered per site", () => {
     expect((await scanned(h)).plan.assignments.find((a) => a.ref === kept.ref)?.source).toBe("model");
   });
 
+  it("learns again a remembered model mapping the first fill left out and a later fill of the scan wrote", async () => {
+    const model = vi.fn(async (fields: CollectedField[]) =>
+      fields.filter((f) => f.name === "pronouns").map((field): FieldMapping => ({ ref: field.ref, key: "identity.lastName", entry: 0, source: "model", confidence: 0.6 })),
+    );
+    const h = await ready("job-application.html", { mapFields: model });
+    const first = await scanned(h);
+    const kept = first.plan.assignments.find((a) => a.source === "model")!;
+    await h.send({ type: "fill-page", tabId: first.tabId, requests: [{ ref: kept.ref, value: kept.value }] });
+    h.document.querySelector<HTMLInputElement>("[name=pronouns]")!.value = "";
+    await h.send({ type: "save-settings", settings: { ...settings, useModel: false } });
+
+    const second = await scanned(h);
+    const row = second.plan.assignments.find((a) => a.ref === kept.ref)!;
+    await h.send({ type: "fill-page", tabId: second.tabId, requests: [] });
+    await h.send({ type: "fill-page", tabId: second.tabId, requests: [{ ref: row.ref, value: row.value }] });
+
+    h.document.querySelector<HTMLInputElement>("[name=pronouns]")!.value = "";
+    expect((await scanned(h)).plan.assignments.find((a) => a.ref === kept.ref)?.source).toBe("model");
+  });
+
   it("learns the kind of the document the user attached in place of the model's", async () => {
     const h = await ready('<form><label>Pronouns <input name="pronouns"></label><label>Additional document <input type="file" name="extra"></label></form>', {
       mapUploads: vi.fn(async (uploads: UploadField[]) => uploads.map((upload) => ({ ref: upload.ref, kind: "coverLetter" as const, source: "model" as const, confidence: 0.6 }))),
