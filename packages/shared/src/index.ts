@@ -66,6 +66,12 @@ export interface Settings {
   overwrite: boolean;
   /** Describe the form (what it is for, how to complete it) with every scan. */
   summary: boolean;
+  /**
+   * Minutes without a protected read or write after which an encrypted
+   * store locks itself: one of 5, 15, or 60, or 0 for never. Anything else
+   * normalizes to 15, never to 0.
+   */
+  autoLockMinutes: number;
 }
 
 /** Result of probing the configured engine: a local server's endpoint, or the browser's built-in model. */
@@ -135,7 +141,65 @@ export type BackgroundRequest =
   | { type: "highlight-field"; tabId: number; ref: string; scroll: boolean }
   | { type: "clear-highlight"; tabId: number }
   /** Forgets one site's remembered fields, or every site's when no host is given. */
-  | { type: "clear-site-mappings"; host?: string };
+  | { type: "clear-site-mappings"; host?: string }
+  // Encryption at rest. Each answers a VaultResponse; the passphrases go no further than the background.
+  | { type: "vault-status" }
+  | { type: "vault-enable"; passphrase: string }
+  | { type: "vault-unlock"; passphrase: string }
+  | { type: "vault-lock" }
+  | { type: "vault-change"; current: string; next: string }
+  | { type: "vault-disable"; passphrase: string }
+  /** Erases the profile, documents, and remembered sites with the vault: the way out of a forgotten passphrase. Settings stay. */
+  | { type: "vault-reset" }
+  /** The auto-lock, in minutes (0 never), changed on its own: save-settings keeps the stored value, so a stale panel cannot undo it. */
+  | { type: "set-auto-lock"; minutes: number };
+
+/**
+ * Whether the stored profile, documents, and remembered sites are
+ * encrypted, and whether the key to them is at hand: `off` (stored plain),
+ * `locked` (encrypted, no key), `unlocked` (encrypted, key in session memory).
+ */
+export type VaultState = "off" | "locked" | "unlocked";
+
+/** A turn-on (`seal`) or turn-off (`open`) still rewriting the stored records. */
+export type VaultMigration = "seal" | "open";
+
+export interface VaultStatus {
+  state: VaultState;
+  /**
+   * When the vault locks if nothing uses it first, in ms since the epoch:
+   * null unless unlocked with an auto-lock set. Any protected request
+   * moves it later; asking for the status does not.
+   */
+  locksAt: number | null;
+  /** The auto-lock setting, as stored now. */
+  autoLockMinutes: number;
+  /** A turn-on or turn-off that stopped partway and continues at the next use; null when none. */
+  unfinished: VaultMigration | null;
+  /** How many times everything was erased: when it moves, an open panel drops unsaved edits of the erased data. */
+  erasures: number;
+}
+
+/**
+ * `wrong-state` is a request the vault's state does not allow (turning on
+ * what is on); `unfinished` is a turn-on or turn-off that stopped partway
+ * (the status says which, and it continues at the next use); `damaged` is a
+ * vault record that cannot be read, which only erasing gets past.
+ */
+export type VaultErrorCode = "wrong-passphrase" | "weak-passphrase" | "wrong-state" | "unfinished" | "damaged" | "storage";
+
+/** Every vault request's answer: the state after it, and why it failed when it did. */
+export type VaultResponse = ({ ok: true } & VaultStatus) | ({ ok: false; error: VaultErrorCode; message: string } & VaultStatus);
+
+/**
+ * The one answer every request that reads or writes protected data gets
+ * while the vault is locked (get-profile, save-profile, the document
+ * requests, scan-page, fill-page, read-answers, save-answers, assign-field,
+ * list-site-mappings, clear-site-mappings), so the panel checks one shape.
+ */
+export interface LockedResponse {
+  locked: true;
+}
 
 /** A value the fill plan assigned to a field, as the panel remembers it. */
 export interface PlannedValue {

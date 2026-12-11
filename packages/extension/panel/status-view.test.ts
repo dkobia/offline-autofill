@@ -2,7 +2,7 @@ import type { Settings } from "@offline-autofill/shared";
 import { describe, expect, it } from "vitest";
 import { describeStatusShort, effectiveStatus, statusView } from "./status-view";
 
-const settings: Settings = { engine: "ollama", endpoint: "http://localhost:11434", model: "llama3.2", apiKey: "", useModel: true, overwrite: false, summary: true };
+const settings: Settings = { engine: "ollama", endpoint: "http://localhost:11434", model: "llama3.2", apiKey: "", useModel: true, overwrite: false, summary: true, autoLockMinutes: 15 };
 
 describe("statusView", () => {
   it("is ready when the model is listed", () => {

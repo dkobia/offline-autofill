@@ -3,7 +3,8 @@
 // scan, fill, read, or save, and paints the DOM from it; the decisions live
 // here so they are unit tested.
 
-export type Operation = "scan" | "fill" | "assign" | "read-answers" | "save-answers" | "save-profile";
+/** `vault` is any encryption request: turning it on or off, unlocking, locking, changing the passphrase, erasing. */
+export type Operation = "scan" | "fill" | "assign" | "read-answers" | "save-answers" | "save-profile" | "vault";
 
 export interface PanelState {
   /** One operation at a time: while one runs, the others wait. */

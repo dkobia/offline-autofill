@@ -25,7 +25,24 @@ describe("normalizeSettings", () => {
   it("keeps valid values and trims trailing slashes", () => {
     expect(
       normalizeSettings({ engine: "lmstudio", endpoint: "http://localhost:1234/", model: " x ", apiKey: "k", useModel: false, overwrite: true, summary: false }),
-    ).toEqual({ engine: "lmstudio", endpoint: "http://localhost:1234", model: "x", apiKey: "k", useModel: false, overwrite: true, summary: false });
+    ).toEqual({ engine: "lmstudio", endpoint: "http://localhost:1234", model: "x", apiKey: "k", useModel: false, overwrite: true, summary: false, autoLockMinutes: 15 });
+  });
+
+  it("keeps the auto-lock only as one of the offered choices, and anything else as 15, never as never", () => {
+    expect(normalizeSettings({}).autoLockMinutes).toBe(15);
+    for (const minutes of [5, 15, 60, 0]) {
+      expect(normalizeSettings({ autoLockMinutes: minutes }).autoLockMinutes).toBe(minutes);
+    }
+    // A negative value once became 0 (never): it fails closed now.
+    expect(normalizeSettings({ autoLockMinutes: -5 }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: -0.4 }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: 7.5 }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: 59.6 }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: 30 }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: 1440 }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: "5" }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: Number.NaN }).autoLockMinutes).toBe(15);
+    expect(normalizeSettings({ autoLockMinutes: Number.POSITIVE_INFINITY }).autoLockMinutes).toBe(15);
   });
 
   it("defaults oMLX to the address it listens on", () => {

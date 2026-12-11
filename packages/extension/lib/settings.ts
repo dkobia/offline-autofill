@@ -27,6 +27,15 @@ export const DEFAULT_ENDPOINTS: Record<EngineKind, string> = {
   custom: "http://localhost:8080",
 };
 
+/** How long an unlocked, encrypted store stays open without use, in minutes. */
+export const DEFAULT_AUTO_LOCK_MINUTES = 15;
+/**
+ * The auto-lock choices the panel offers, in minutes; 0 is never. Nothing
+ * else is stored: an odd value would be a choice the panel cannot show, and
+ * one read as 0 would fail open.
+ */
+export const AUTO_LOCK_CHOICES: readonly number[] = [5, 15, 60, 0];
+
 /** The defaults where the browser has no built-in model; see defaultSettings. */
 export const DEFAULT_SETTINGS: Settings = {
   engine: "ollama",
@@ -36,6 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   useModel: true,
   overwrite: false,
   summary: true,
+  autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
 };
 
 /** What a fresh install uses: the browser's built-in model when it has one, otherwise Ollama. */
@@ -134,5 +144,11 @@ export function normalizeSettings(raw: unknown, defaults: Settings = DEFAULT_SET
     useModel: input.useModel !== false,
     overwrite: input.overwrite === true,
     summary: input.summary !== false,
+    autoLockMinutes: autoLockMinutesOf(input.autoLockMinutes),
   };
+}
+
+/** One of the offered choices; anything else is the default, never "never". */
+export function autoLockMinutesOf(raw: unknown): number {
+  return typeof raw === "number" && AUTO_LOCK_CHOICES.includes(raw) ? raw : DEFAULT_AUTO_LOCK_MINUTES;
 }

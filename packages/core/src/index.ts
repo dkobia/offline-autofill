@@ -198,6 +198,29 @@ export {
   type SaveOutcome,
 } from "./capture/candidates";
 
+// Encryption at rest: AES-GCM records under a data key wrapped by a
+// PBKDF2 passphrase key. WebCrypto only; the background decides what is
+// sealed and keeps the unlocked key.
+export {
+  VAULT_VERSION,
+  PBKDF2_ITERATIONS,
+  MIN_PASSPHRASE_LENGTH,
+  WrongPassphrase,
+  RecordUnreadable,
+  passphraseAcceptable,
+  isEnvelope,
+  isVaultRecord,
+  createVault,
+  openVault,
+  rewrapVault,
+  sealRecord,
+  openRecord,
+  exportKey,
+  importKey,
+  type VaultRecord,
+  type SealedRecord,
+} from "./vault/crypto";
+
 // Form summary: what the form is, by rules (outline) and, optionally, by the
 // model (prompt + parse). Neither path ever carries a profile value.
 export { collectFormContext, mergeFormContexts, type FormContext } from "./summary/context";

@@ -54,6 +54,13 @@ export interface BuiltInModel {
   create(options?: BuiltInSessionOptions): Promise<BuiltInSession>;
 }
 
+/** A change to one stored key, without its value. */
+export interface StorageChange {
+  key: string;
+  area: "local" | "session";
+  change: "added" | "removed" | "changed";
+}
+
 export interface Platform {
   /** Which build this is; used for target-specific styling, never for logic branches. */
   readonly name: "chrome" | "firefox";
@@ -69,6 +76,27 @@ export interface Platform {
   getSetting<T>(key: string, fallback: T): Promise<T>;
   setSetting<T>(key: string, value: T): Promise<void>;
   removeSetting(key: string): Promise<void>;
+  /** Every key in persistent storage; the values are not read where the browser can avoid it. */
+  settingKeys(): Promise<string[]>;
+
+  /**
+   * Memory-only extension storage (storage.session): survives a restart of
+   * the background, never written to disk, cleared when the browser closes.
+   * It holds the unlocked vault's data key. Left at the browser's default
+   * access level, trusted extension contexts only, so content scripts
+   * running in web pages cannot read it.
+   */
+  getSessionValue<T>(key: string, fallback: T): Promise<T>;
+  setSessionValue<T>(key: string, value: T): Promise<void>;
+  removeSessionValue(key: string): Promise<void>;
+
+  /**
+   * Calls `handler` with the changes to any of `keys`, in persistent or
+   * session storage, whichever extension context made them (storage.onChanged).
+   * Values are never passed on, only which key appeared, went, or changed:
+   * the session holds the vault's data key.
+   */
+  onStorageChanged(keys: readonly string[], handler: (changes: StorageChange[]) => void): void;
 
   /** Sends a one-shot message to the background and awaits the response. */
   sendMessage(message: unknown): Promise<unknown>;

@@ -20,6 +20,7 @@ Form fillers are useful and most of them are cloud services. Your name, address,
 data you should not hand to a third party in exchange for convenience. Everything here runs on hardware you control:
 
 - **Your profile stays local.** Stored in the browser's extension storage, never uploaded, never synced by us.
+  Optionally encrypted with a passphrase.
 - **Your documents too.** Keep a resume, cover letter, transcript, or photo in the extension and it is attached to
   the matching upload field, the way you would pick it from the file dialog. Several resumes? Choose in the review.
 - **The model never sees your profile.** It maps field labels to profile keys ("Institution attended" means
@@ -73,12 +74,26 @@ data, or prompts to a remote host; the manifest requests localhost access only.
 ## Status
 
 Early. The pipeline works end to end and is tested, and the panel has a profile editor, documents, a scan-and-review
-flow, saved answers, and settings. Not yet done, in rough order:
+flow, saved answers, passphrase encryption, and settings. Not yet done, in rough order:
 
-- Profile encryption with a passphrase. Until then the profile and documents sit in extension storage as plain data,
-  isolated from web pages and other extensions but readable from the browser profile on disk.
 - Date pickers and custom dropdowns without ARIA combobox roles (ARIA comboboxes such as react-select are filled).
 - Saving an answer from the page's own context menu, one field at a time.
+
+## Encryption
+
+Off by default. Turn it on under **Settings** with a passphrase of at least 8 characters.
+
+- Your profile, saved answers, documents, and remembered sites are encrypted with AES-GCM. The key is protected by
+  your passphrase (PBKDF2-SHA256, 600,000 iterations).
+- Not encrypted: settings (the model, its address, and a local server's API key, which only opens a server on this
+  machine) and the panel's own preferences.
+- Once unlocked, the key stays in the browser's memory (never on disk) until you lock it or close the browser. It
+  also locks after a period without use (15 minutes by default): on time while the panel is open, otherwise the next
+  time you use the extension.
+- There is no recovery. If you forget the passphrase, the only way back is to erase the profile and documents and
+  start again.
+- Data stored before you turned encryption on may stay in the browser's storage files on disk until the browser
+  compacts them.
 
 ## Backends
 

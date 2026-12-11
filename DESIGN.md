@@ -89,6 +89,8 @@ Report alignment, spacing, clipping, focus, and contrast problems, even ones the
 ### Surfaces
 
 - The panel: the side panel on Chrome and the popup on Firefox (380 by 560px), with the Fill, Profile, Documents, and Settings views.
+  While encryption is locked, the unlock view stands in for Fill, Profile, and Documents: a passphrase field with Unlock as its one primary action, and erasing folded away beneath it, the only button in the down color, its warning in the down color too.
+  A passphrase error sits right under the fields it is about, in the down color, with the field at fault marked invalid and linked to it.
 - The outline drawn on a web page around the field a review row fills.
 
 ### Expressive element

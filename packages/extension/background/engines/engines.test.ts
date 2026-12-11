@@ -230,12 +230,12 @@ describe("OpenAiCompatEngine", () => {
 describe("createEngineClient", () => {
   it("refuses non-local endpoints even if storage was tampered with", () => {
     expect(() =>
-      createEngineClient({ engine: "ollama", endpoint: "https://api.example.com", model: "x", apiKey: "", useModel: true, overwrite: false, summary: true }),
+      createEngineClient({ engine: "ollama", endpoint: "https://api.example.com", model: "x", apiKey: "", useModel: true, overwrite: false, summary: true, autoLockMinutes: 15 }),
     ).toThrow(EngineError);
   });
 
   it("picks the client by engine kind", () => {
-    const base = { endpoint: "http://localhost:1", model: "m", apiKey: "", useModel: true, overwrite: false, summary: true } as const;
+    const base = { endpoint: "http://localhost:1", model: "m", apiKey: "", useModel: true, overwrite: false, summary: true, autoLockMinutes: 15 } as const;
     expect(createEngineClient({ ...base, engine: "ollama" })).toBeInstanceOf(OllamaEngine);
     expect(createEngineClient({ ...base, engine: "lmstudio" })).toBeInstanceOf(OpenAiCompatEngine);
     expect(createEngineClient({ ...base, engine: "lmstudio" }).name).toBe("lmstudio");
@@ -246,7 +246,7 @@ describe("createEngineClient", () => {
   it("hands the configured API key to the compat client as a bearer token", async () => {
     const fetchFn = vi.fn<FetchFn>().mockResolvedValueOnce(json(200, { data: [] }));
     const client = createEngineClient(
-      { engine: "omlx", endpoint: "http://127.0.0.1:8000", model: "m", apiKey: "local-key", useModel: true, overwrite: false, summary: true },
+      { engine: "omlx", endpoint: "http://127.0.0.1:8000", model: "m", apiKey: "local-key", useModel: true, overwrite: false, summary: true, autoLockMinutes: 15 },
       { fetchFn },
     );
     await client.probe();
