@@ -7,6 +7,7 @@ import { guessDocumentKind, normalizeDocuments, normalizeProfile, type DocumentK
 import type {
   AddDocumentResponse,
   AnswerCandidate,
+  AssignFieldResponse,
   DescribeResponse,
   EngineKind,
   EngineStatus,
@@ -20,6 +21,9 @@ import type {
   SaveAnswersResponse,
   ScanResponse,
   Settings,
+  SiteMappingsResponse,
+  SiteSummary,
+  UnmappedField,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
 import { ENGINE_LABELS, acceptsApiKey, endpointAfterSwitch, availableEngines, defaultSettings, isLocalEndpoint, isServerEngine, normalizeSettings } from "../lib/settings";
@@ -46,7 +50,22 @@ import {
   fileError,
   removedText,
 } from "./documents-view";
-import { fillButtonText, fillSummary, modelErrorText, planRows, scanErrorText, scanSummary, skipText } from "./plan-view";
+import {
+  ASSIGN_PLACEHOLDER,
+  assignedText,
+  choiceGroups,
+  fillButtonText,
+  fillSummary,
+  modelErrorText,
+  nothingFitsText,
+  parseChoiceValue,
+  planRows,
+  scanErrorText,
+  scanSummary,
+  skipText,
+  withAssigned,
+} from "./plan-view";
+import { SITES_EMPTY, SITES_INTRO, forgottenText, siteRows } from "./sites-view";
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation, type PanelState } from "./panel-state";
 import { addEntry, formSections, removeEntry, setValue } from "./profile-form";
 import { describeStatusShort, effectiveStatus, statusView, type BannerView, type DownloadState } from "./status-view";
@@ -86,6 +105,10 @@ const el = {
   testConnectionButton: byId<HTMLButtonElement>("test-connection-button"),
   saveSettingsButton: byId<HTMLButtonElement>("save-settings-button"),
   settingsStatus: byId<HTMLParagraphElement>("settings-status"),
+  sitesIntro: byId<HTMLParagraphElement>("sites-intro"),
+  sitesList: byId<HTMLUListElement>("sites-list"),
+  forgetAllSitesButton: byId<HTMLButtonElement>("forget-all-sites-button"),
+  sitesStatus: byId<HTMLParagraphElement>("sites-status"),
 };
 
 /** Whether this browser has a built-in model: decides the default engine and whether settings offer it. */
@@ -127,6 +150,9 @@ function setBusy(flag: boolean): void {
   for (const button of el.planOutput.querySelectorAll<HTMLButtonElement>("button")) {
     button.disabled = actionDisabled(state, button.dataset.idle === "true");
   }
+  for (const picker of el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key")) {
+    picker.disabled = flag;
+  }
   // The editor too: an edit made while a save is in flight would be overwritten by what the save stores.
   for (const control of el.profileForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>("input, textarea, button")) {
     control.disabled = flag;
@@ -154,6 +180,10 @@ function showView(viewId: string): void {
     section.hidden = section.id !== viewId;
   }
   el.profileFooter.hidden = viewId !== "profile-view";
+  if (viewId === "settings-view") {
+    // A fill since the last look may have remembered a site.
+    void loadSites();
+  }
 }
 
 // ---- Engine status ------------------------------------------------------------------
@@ -460,8 +490,30 @@ function renderEmpty(working: boolean): void {
 
 const emptyTemplate = el.planOutput.querySelector(".plan-empty")!.cloneNode(true);
 
-function renderPlan(response: Extract<ScanResponse, { ok: true }>): void {
+/**
+ * Paints the plan. `keep` carries the user's review across a repaint (after
+ * a field was assigned): which rows are ticked, which file each upload row
+ * will attach, which a fill already wrote or failed, and whether "Not
+ * recognized" is open. A row new to the plan starts ticked.
+ */
+function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false): void {
   const rows = planRows(response.plan);
+  const ticked = new Map<string, boolean>();
+  const files = new Map<string, string>();
+  const outcomes = new Map<string, "filled" | "failed">();
+  let unmappedOpen = false;
+  if (keep) {
+    for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
+      ticked.set(box.dataset.ref!, box.checked);
+      const row = box.closest(".plan-row");
+      if (row?.classList.contains("filled")) outcomes.set(box.dataset.ref!, "filled");
+      if (row?.classList.contains("failed")) outcomes.set(box.dataset.ref!, "failed");
+    }
+    for (const select of el.planOutput.querySelectorAll<HTMLSelectElement>("select.plan-file[data-ref]")) {
+      files.set(select.dataset.ref!, select.value);
+    }
+    unmappedOpen = el.planOutput.querySelector<HTMLDetailsElement>("details.unmapped-details")?.open ?? false;
+  }
   el.planOutput.replaceChildren();
 
   if (response.modelError) {
@@ -483,9 +535,11 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>): void {
   for (const row of rows) {
     const label = document.createElement("label");
     label.className = "plan-row";
+    const outcome = outcomes.get(row.ref);
+    if (outcome) label.classList.add(outcome);
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
-    checkbox.checked = true;
+    checkbox.checked = ticked.get(row.ref) ?? true;
     checkbox.dataset.ref = row.ref;
     if (row.file) {
       checkbox.dataset.file = "true";
@@ -506,7 +560,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>): void {
         option.textContent = choice.label;
         select.append(option);
       }
-      select.value = row.file.documentId;
+      select.value = files.get(row.ref) ?? row.file.documentId;
       value = select;
     } else {
       value = document.createElement("span");
@@ -538,12 +592,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>): void {
   }
 
   if (response.unmapped.length > 0) {
-    el.planOutput.append(
-      detailsList(
-        `Not recognized (${response.unmapped.length})`,
-        response.unmapped.map((field) => field.label),
-      ),
-    );
+    el.planOutput.append(unmappedList(response.unmapped, unmappedOpen));
   }
   if (response.plan.skipped.length > 0) {
     el.planOutput.append(
@@ -553,6 +602,108 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>): void {
       ),
     );
   }
+}
+
+/** "Not recognized", each field with a picker of what the user may assign it. */
+function unmappedList(fields: UnmappedField[], open: boolean): HTMLDetailsElement {
+  const details = document.createElement("details");
+  details.className = "plan-details unmapped-details";
+  details.open = open;
+  const summary = document.createElement("summary");
+  summary.textContent = `Not recognized (${fields.length})`;
+  const list = document.createElement("ul");
+  list.className = "unmapped-list";
+  for (const field of fields) {
+    const item = document.createElement("li");
+    item.className = "unmapped-row";
+    const label = document.createElement("span");
+    label.className = "unmapped-label";
+    label.textContent = field.label;
+    label.title = field.label;
+    item.append(label);
+    const groups = choiceGroups(field.choices);
+    if (groups.length === 0) {
+      const none = document.createElement("span");
+      none.className = "unmapped-none";
+      none.textContent = nothingFitsText(field.upload === true);
+      item.append(none);
+    } else {
+      const picker = document.createElement("select");
+      picker.className = "assign-key";
+      picker.setAttribute("aria-label", `Assign to ${field.label}`);
+      picker.disabled = state.busy;
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = ASSIGN_PLACEHOLDER;
+      picker.append(placeholder);
+      for (const group of groups) {
+        const optgroup = document.createElement("optgroup");
+        optgroup.label = group.group;
+        for (const option of group.options) {
+          const element = document.createElement("option");
+          element.value = option.value;
+          element.textContent = option.label;
+          optgroup.append(element);
+        }
+        picker.append(optgroup);
+      }
+      picker.addEventListener("change", () => void runAssign(field, picker));
+      item.append(picker);
+    }
+    list.append(item);
+  }
+  details.append(summary, list);
+  return details;
+}
+
+/** Plans the user's pick for a field nobody could map; the row joins the review, ticked, and the choice is remembered for the site. */
+async function runAssign(field: UnmappedField, picker: HTMLSelectElement): Promise<void> {
+  const choice = parseChoiceValue(picker.value);
+  if (!scan || !choice || !start("assign")) {
+    picker.value = "";
+    return;
+  }
+  const current = scan;
+  // Where focus goes once the list is repainted: the picker that takes this one's place, else the list's summary.
+  const pickers = Array.from(el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key"));
+  const position = pickers.indexOf(picker);
+  setBusy(true);
+  let response: AssignFieldResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "assign-field", tabId: current.tabId, ref: field.ref, ...choice })) as AssignFieldResponse | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    setBusy(false);
+  }
+  // A scan since the request owns the plan on screen now.
+  if (scan !== current) {
+    return;
+  }
+  if (!response) {
+    picker.value = "";
+    setRunStatus("The extension’s background didn’t answer. Reload the extension and try again.", "error");
+    return;
+  }
+  if (!response.ok) {
+    picker.value = "";
+    picker.focus();
+    setRunStatus(assignedText(response, field.label, current), "error");
+    return;
+  }
+  const next = withAssigned(current, field.ref, response.plan);
+  if (next === current) {
+    picker.value = "";
+    picker.focus();
+    setRunStatus(assignedText(response, field.label, current), "error");
+    return;
+  }
+  scan = next;
+  renderPlan(next, true);
+  setRunStatus(assignedText(response, field.label, next));
+  const remaining = el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key");
+  const target = remaining[Math.min(position, remaining.length - 1)] ?? el.planOutput.querySelector<HTMLElement>("details.unmapped-details summary") ?? document.getElementById("fill-button");
+  target?.focus();
 }
 
 function detailsList(summaryText: string, items: string[]): HTMLDetailsElement {
@@ -1256,6 +1407,80 @@ function showStatus(target: HTMLElement, text: string, tone?: "ok" | "error"): v
 }
 
 // ---- Boot ---------------------------------------------------------------------------
+
+// ---- Remembered fields --------------------------------------------------------------
+
+el.sitesIntro.textContent = SITES_INTRO;
+el.forgetAllSitesButton.addEventListener("click", () => void forgetSites());
+
+const NO_BACKGROUND = "The extension’s background didn’t answer. Reload the extension and try again.";
+
+async function loadSites(): Promise<void> {
+  let response: SiteMappingsResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "list-site-mappings" })) as SiteMappingsResponse | undefined;
+  } catch {
+    response = undefined;
+  }
+  if (!response) {
+    showStatus(el.sitesStatus, NO_BACKGROUND, "error");
+    return;
+  }
+  renderSites(response.sites);
+}
+
+function renderSites(sites: SiteSummary[]): void {
+  const rows = siteRows(sites);
+  el.sitesList.replaceChildren();
+  if (rows.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "site-empty";
+    empty.textContent = SITES_EMPTY;
+    el.sitesList.append(empty);
+  }
+  for (const row of rows) {
+    const item = document.createElement("li");
+    item.className = "site-row";
+    const host = document.createElement("span");
+    host.className = "site-host";
+    host.textContent = row.display;
+    host.title = row.host;
+    const detail = document.createElement("span");
+    detail.className = "site-detail";
+    detail.textContent = row.detail;
+    const forget = document.createElement("button");
+    forget.type = "button";
+    forget.textContent = "Forget";
+    forget.setAttribute("aria-label", row.forgetLabel);
+    forget.addEventListener("click", () => void forgetSites(row.host));
+    item.append(host, detail, forget);
+    el.sitesList.append(item);
+  }
+  el.forgetAllSitesButton.disabled = rows.length === 0;
+}
+
+/** Forgets one site's remembered fields, or every site's. */
+async function forgetSites(host?: string): Promise<void> {
+  const request = host === undefined ? { type: "clear-site-mappings" } : { type: "clear-site-mappings", host };
+  let response: SiteMappingsResponse | undefined;
+  try {
+    response = (await platform.sendMessage(request)) as SiteMappingsResponse | undefined;
+  } catch {
+    response = undefined;
+  }
+  if (!response) {
+    showStatus(el.sitesStatus, NO_BACKGROUND, "error");
+    return;
+  }
+  // Focus stays in the list: on the Forget button that takes this one's place, else the next control.
+  const before = Array.from(el.sitesList.querySelectorAll<HTMLButtonElement>("button"));
+  const position = host === undefined ? 0 : before.findIndex((button) => button.getAttribute("aria-label") === `Forget ${host}`);
+  renderSites(response.sites);
+  showStatus(el.sitesStatus, forgottenText(host), "ok");
+  const after = el.sitesList.querySelectorAll<HTMLButtonElement>("button");
+  const target = after[Math.min(Math.max(position, 0), after.length - 1)] ?? el.sitesList;
+  target.focus();
+}
 
 async function boot(): Promise<void> {
   const [settingsResponse, profileResponse, documentsResponse, open] = (await Promise.all([

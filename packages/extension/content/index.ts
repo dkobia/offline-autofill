@@ -54,7 +54,8 @@ if (!world[LOADED_FLAG]) {
     const request = message as ContentRequest;
     switch (request?.type) {
       case "collect-fields": {
-        const response: CollectFieldsResponse = { fields: collectFields(document, liveEnvironment), uploads: collectUploads(document) };
+        // The hostname alone keys the fields the user confirmed on this site; the rest of the address stays here.
+        const response: CollectFieldsResponse = { fields: collectFields(document, liveEnvironment), uploads: collectUploads(document), host: location.hostname };
         return Promise.resolve(response);
       }
       case "describe-form": {

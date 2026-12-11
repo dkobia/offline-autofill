@@ -28,6 +28,9 @@ data you should not hand to a third party in exchange for convenience. Everythin
 - **Works without a model.** Well-annotated forms are handled by deterministic rules alone. The model only shortens the
   "not recognized" list.
 - **Review before fill.** Every value is listed before it is written; untick anything you don't want.
+- **Learns each site.** Pick a profile item for any field it did not recognize, right in the review. It remembers that
+  choice, and the model's answers you filled, for that site, so the next visit needs neither you nor the model.
+  It keeps the site's name and the field's description, never a value. Settings lists the sites and forgets them.
 - **Remembers your answers.** Questions no profile covers ("Why do you want to work here?", "Desired salary") you
   answer once by hand. Click **Save answers**, tick what to keep, and the next form that asks the same question is
   filled from them. Values are read from a page only when you click; the model sees the saved questions, never the
@@ -74,8 +77,6 @@ flow, saved answers, and settings. Not yet done, in rough order:
 - Profile encryption with a passphrase. Until then the profile and documents sit in extension storage as plain data,
   isolated from web pages and other extensions but readable from the browser profile on disk.
 - Date pickers and custom dropdowns without ARIA combobox roles (ARIA comboboxes such as react-select are filled).
-- Remembering a site's field mapping so repeat visits skip the model.
-- Assigning a key by hand to an unrecognized field from the panel.
 - Saving an answer from the page's own context menu, one field at a time.
 
 ## Backends

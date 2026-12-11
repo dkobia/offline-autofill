@@ -19,7 +19,7 @@ packages/
       profile/     # the key vocabulary (keys.ts), saved answers (answers.ts), and the stored Profile shape (schema.ts)
       documents/   # the document kind vocabulary (kinds.ts) and the stored document shape (store.ts)
       forms/       # field and upload collection from a Document, stable refs, blocked-field rules, value reading (values.ts)
-      mapping/     # heuristics, the model prompts + response parsers, orchestration (resolve.ts, uploads.ts)
+      mapping/     # heuristics, the model prompts + response parsers, orchestration (resolve.ts, uploads.ts), per-site memory (remembered.ts)
       fill/        # plan (mappings + profile -> values, uploads + documents -> attachments) and execute (write into the DOM)
       capture/     # what the user typed by hand and asked to keep: candidates and where each goes
       summary/     # what the form is: page context + rules outline, and the model prompt + parser
@@ -79,6 +79,14 @@ A frame that has no content script (a tab open since before the extension loaded
 Uploads run the same pipeline beside the fields: `collectUploads(document)` describes every file input (label, name, accept, section) without making it a field; `resolveUploads(uploads, mapper?)` blocks sensitive ones, maps labels to document kinds by rules (`documents/kinds.ts`), and hands the rest to the `UploadMapper` (the same local model, choosing from the kind vocabulary only); `planFill` with `options.attach` pairs each mapped upload with the newest stored document of that kind the field accepts, offering the others as choices; `applyAssignments` hands the file to the input through a `DataTransfer` and fires `input` and `change`.
 The panel reviews attachments as rows like any other, and the fill counts files apart from fields.
 
+What the user confirmed is remembered per site (`mapping/remembered.ts`), so a repeat visit needs neither their hands nor the model.
+Each field of a "Not recognized" list carries the keys it may take (`assignableKeys`: profile keys with a value that `keyFitsField` allows, never a built-in key for a third-party field; `assignableKinds` for uploads); the panel's picker sends `assign-field`, and the background checks the choice against the field again, plans that one field, and remembers it.
+After a fill, the background remembers the model's mappings whose fields were written; the rules' own mappings are never remembered, so a fix to the rules takes effect.
+An entry is the frame's hostname, the field's signature (type, name, id, label, section; generated ids dropped; an ordinal tells identical fields apart), and the key: never a value and never a ref.
+On a scan, `recallMappings` matches them to the page, and `resolveMappings` / `resolveUploads` apply them in order: the user's choices beat the rules, the rules, the model's kept mappings for what the rules left, then the model; each is checked against the field as any mapping is.
+The background keeps each tab's last scan in memory (signatures, how each item was mapped, the rows the plan offered) for the assignment and the fill, and an assignment reads the page again; a worker restart loses it and the panel asks for a new scan.
+Settings lists the sites and forgets one or all (`list-site-mappings`, `clear-site-mappings`).
+
 Beside the fill pipeline, the form summary (`summary/`) tells the user what the form is.
 `collectFormContext(document)` reads the title, visible headings, paragraph text, button labels, and file-input labels; `outlineForm` reduces the eligible fields and that context to facts the rules can vouch for (counts, sections, required, uploads, blocked kinds); `buildSummaryPrompt` + `parseSummaryResponse` ask the model for a purpose, steps, and notes as schema-constrained JSON.
 The panel requests it with every scan (setting `summary`, default on) and shows the outline alone when no model is configured.
@@ -110,6 +118,7 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   Engine endpoints are localhost only; adding a permission or host beyond that needs explicit justification.
   The browser's built-in model (Gemini Nano on Chrome) runs inside the browser and needs no permission and no endpoint; the one network activity is Chrome's own download of the model, which the extension never starts silently: the panel offers it, the user clicks, and the background uses only a model that is already there.
   `webNavigation` is there only to list the frames of the tab being scanned or filled; the platform returns frame ids and drops the URLs, the same discipline `ActiveTab` keeps, and nothing in the background ever holds a page URL.
+  The one exception is a frame's hostname, which the content script reports with `collect-fields` (`location.hostname`, never a path, query, or full URL) as the key of the site's remembered fields; it is stored only there and never reaches a prompt.
 - Zero telemetry. No analytics, no error reporting services, no update pings beyond what browser stores do themselves.
 - Deterministic first, model second. The extension must work fully with no model configured; the model only reduces the "not recognized" list.
   Heuristics match short labels only: a label shaped like a question (a "?" or more than eight words) is a custom screening question and belongs to the model, whatever keywords or input type it carries; only an explicit `autocomplete` token, or a saved answer whose question is that whole label, outranks that.
@@ -169,7 +178,7 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The PDFs in `demo/documents/` are rendered from `demo/documents/src/` by `scripts/render-demo-documents.sh`.
 - Behavior changes require new or updated tests.
 - Exercise per-browser code through the `Platform` interface; don't mock `chrome.*` / `browser.*` inline.
-- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`) with tests; `main.ts` only renders and wires.
+- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`) with tests; `main.ts` only renders and wires.
   `panel-state.ts` decides which operation may start (one at a time; no answer read or save while the profile editor has unsaved changes) and when action buttons are disabled.
 
 ## Evals
