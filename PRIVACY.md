@@ -16,18 +16,31 @@ Your profile - the name, contact details, addresses, education, and employment h
 It is isolated from web pages and from other extensions.
 It is not uploaded anywhere, and the developer has no access to it.
 
-In this version the profile is stored as plain data, protected by your operating system's user account and disk encryption rather than by a separate passphrase.
-Passphrase encryption is planned.
+Unless you turn on encryption, the profile is stored as plain data, protected by your operating system's user account and disk encryption.
 
 Documents you add (a resume, a cover letter, a transcript, a photo) are stored the same way: the file itself, its name and type, the kind you assigned, and any description you typed.
 Each file may be up to 10 MB; the extension asks for the `unlimitedStorage` permission so that a few such files fit.
 
-Settings (the selected engine, its localhost address, the model name, and the filling options) are stored the same way.
+Settings (the selected engine, its localhost address, the model name, a local server's API key if you entered one, and the filling and locking options) are stored the same way, and are never encrypted.
 
 When you assign a profile item to a field by hand, or fill a field the model recognized, the extension remembers that choice for the site, so the next visit to it needs neither you nor the model.
 For each such field it keeps the site's hostname (for example `jobs.example.com`, never the page's full address), a description of the field (its type, `name` and `id` attributes, label, and section heading), and which profile item, saved answer, or document kind it takes.
 It never keeps the value that was filled.
-These are stored the same way, as plain data, and the extension's settings list the sites and let you forget one or all of them.
+These are stored the same way, and the extension's settings list the sites and let you forget one or all of them.
+
+### Encryption with a passphrase
+
+Encryption is off by default.
+When you turn it on in the extension's settings, your profile, saved answers, documents (their contents, names, and descriptions), and remembered fields are encrypted on your device with AES-GCM.
+The key that encrypts them is itself protected by your passphrase, through PBKDF2-SHA256 with 600,000 iterations.
+The passphrase is never stored.
+While the extension is unlocked, the key is kept in the browser's memory-only session storage and is never written to disk.
+It is removed when you lock the extension, when the extension has gone unused for the time you chose (15 minutes by default), and when the browser closes.
+Without the passphrase the encrypted data cannot be read, by you or by anyone else.
+There is no recovery: if you forget the passphrase, the only way back is to erase the profile, documents, and remembered fields and start again.
+These stay unencrypted: the settings, the record that holds the protected key, the identifiers of documents being cleaned up after a failed change, and the panel's own display preferences.
+Anyone who can read the browser's files can still see how many documents are stored and roughly how large they are.
+Data stored before encryption was turned on may remain in the browser's storage files on disk until the browser compacts them.
 
 Removing the extension deletes all of it: the profile, the documents, the remembered fields, and the settings.
 

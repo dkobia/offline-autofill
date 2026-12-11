@@ -67,7 +67,44 @@
 
       <section id="profile-view" hidden>
         <p class="view-intro">Stored only in this browser and never leaves this device. The local model sees your saved questions, never your answers or other profile values.</p>
+        <!-- Offered while encryption is off and something is stored, until dismissed. -->
+        <div id="encryption-offer" class="notice" hidden>
+          <p id="encryption-offer-text"></p>
+          <div class="notice-actions">
+            <button id="offer-open-button" type="button">Set a passphrase</button>
+            <button id="offer-dismiss-button" type="button">Not now</button>
+          </div>
+        </div>
         <div id="profile-form"></div>
+      </section>
+
+      <!-- Stands in for Fill, Profile, and Documents while the encrypted store is locked. -->
+      <section id="unlock-view" hidden>
+        <h2>Locked</h2>
+        <p id="unlock-intro" class="view-intro"></p>
+        <form id="unlock-form" class="card">
+          <label class="field">
+            <span class="field-label">Passphrase</span>
+            <input id="unlock-passphrase" type="password" autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="card-actions">
+            <button id="unlock-button" class="primary" type="submit">Unlock</button>
+          </div>
+        </form>
+        <p id="unlock-status" class="settings-status" role="status" hidden></p>
+        <details id="reset-details" class="card-details">
+          <summary>Forgot your passphrase?</summary>
+          <div class="card reset-card">
+            <p id="reset-warning" class="card-text"></p>
+            <label class="field">
+              <span class="field-label">Type “erase” to confirm</span>
+              <input id="reset-confirm" type="text" autocomplete="off" spellcheck="false" />
+            </label>
+            <div class="card-actions">
+              <button id="reset-button" class="danger" type="button" disabled>Erase everything</button>
+            </div>
+          </div>
+        </details>
       </section>
 
       <section id="documents-view" hidden>
@@ -152,6 +189,74 @@
           <button id="save-settings-button" class="primary" type="button">Save</button>
         </div>
         <p id="settings-status" class="settings-status" hidden></p>
+
+        <h2>Encryption</h2>
+        <p id="encryption-intro" class="view-intro"></p>
+        <div class="card encryption-card">
+          <p id="encryption-state" class="card-text"></p>
+
+          <form id="enable-form" class="card-group" hidden>
+            <label class="field">
+              <span class="field-label">Passphrase</span>
+              <input id="enable-passphrase" type="password" autocomplete="off" spellcheck="false" />
+            </label>
+            <label class="field">
+              <span class="field-label">Passphrase again</span>
+              <input id="enable-again" type="password" autocomplete="off" spellcheck="false" />
+            </label>
+            <p id="no-recovery" class="card-text card-warning"></p>
+            <div class="card-actions">
+              <button id="enable-button" type="submit">Turn on encryption</button>
+            </div>
+          </form>
+
+          <div id="encryption-manage" class="card-group" hidden>
+            <label class="field">
+              <span class="field-label">Lock automatically</span>
+              <select id="auto-lock-select"></select>
+              <span id="auto-lock-hint" class="field-hint"></span>
+            </label>
+            <div id="lock-actions" class="card-actions">
+              <button id="lock-button" type="button">Lock now</button>
+            </div>
+
+            <details class="card-details">
+              <summary>Change passphrase</summary>
+              <form id="change-form" class="card-group">
+                <label class="field">
+                  <span class="field-label">Current passphrase</span>
+                  <input id="change-current" type="password" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span class="field-label">New passphrase</span>
+                  <input id="change-next" type="password" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span class="field-label">New passphrase again</span>
+                  <input id="change-again" type="password" autocomplete="off" spellcheck="false" />
+                </label>
+                <div class="card-actions">
+                  <button id="change-button" type="submit">Change passphrase</button>
+                </div>
+              </form>
+            </details>
+
+            <details class="card-details">
+              <summary>Turn off encryption</summary>
+              <form id="disable-form" class="card-group">
+                <p id="disable-hint" class="card-text"></p>
+                <label class="field">
+                  <span class="field-label">Passphrase</span>
+                  <input id="disable-passphrase" type="password" autocomplete="off" spellcheck="false" />
+                </label>
+                <div class="card-actions">
+                  <button id="disable-button" type="submit">Turn off encryption</button>
+                </div>
+              </form>
+            </details>
+          </div>
+        </div>
+        <p id="encryption-status" class="settings-status" role="status" hidden></p>
 
         <h2>Remembered fields</h2>
         <p id="sites-intro" class="view-intro"></p>

@@ -23,11 +23,12 @@ packages/
       fill/        # plan (mappings + profile -> values, uploads + documents -> attachments) and execute (write into the DOM)
       capture/     # what the user typed by hand and asked to keep: candidates and where each goes
       summary/     # what the form is: page context + rules outline, and the model prompt + parser
+      vault/       # encryption at rest: the passphrase-wrapped data key and the sealed record envelope (WebCrypto only)
   extension/
     platform/      # the only files that differ per browser, behind the Platform interface (storage, messaging, frames, the built-in model)
-    background/    # settings, stored profile and documents, engine clients, scan/fill orchestration
+    background/    # settings, stored profile and documents (through the vault), engine clients, scan/fill orchestration
     content/       # thin: collects fields and uploads and applies approved writes via core
-    panel/         # fill view, profile editor, documents, settings (sidepanel on Chrome, popup on Firefox)
+    panel/         # fill view, profile editor, documents, settings, the unlock view (sidepanel on Chrome, popup on Firefox)
   shared/          # protocol types only (type-only import of core)
 manifests/         # base.json + chrome.json / firefox.json overlays, merged at build
 fixtures/          # static HTML forms core is unit-tested against
@@ -144,6 +145,15 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   Model output is display-only for the summary and key-only for mapping; nothing a model says is ever written to a page.
 - An API key for an OpenAI-compatible server (oMLX requires one) is a credential: it lives in `Settings.apiKey` in extension-local storage, goes out only as the bearer token to the configured localhost endpoint, never into a prompt, and is never logged or shown unmasked (the client masks it in server error text).
   `acceptsApiKey` decides which engines take one; normalization drops it for the others, and switching engines in the form clears it.
+- Encryption at rest is opt-in, and while it is on no protected record is ever written in the clear.
+  Protected records are the profile (saved answers included), the document index, each document's bytes, and the remembered sites; every read and write of them goes through the background's Vault (`background/vault.ts`), never `getSetting` / `setSetting` directly.
+  Settings (the API key included), the document orphan list (ids only), the vault record, the migration marker, and the panel's UI preferences stay in the clear, so a locked extension still knows its engine and Settings works while locked.
+  Each record is sealed on its own (AES-GCM, a fresh 12-byte IV per write, its storage key as additional authenticated data) under a random data key; the data key is wrapped by a key PBKDF2-SHA256 derives from the passphrase (600,000 iterations, a 16-byte salt), and a wrong passphrase is told only by the unwrap failing.
+  The passphrase is never stored, logged, or put in an error; it travels only in the panel's message to the background.
+  The unlocked data key lives only in `storage.session` (memory, trusted contexts, cleared when the browser closes), with its last use; each protected read or write checks it against `Settings.autoLockMinutes` (default 15, 0 never) and locks first when it has passed, and session access runs one at a time so a lock is never undone by a read already under way.
+  While locked, every request that reads or writes a protected record answers `{ locked: true }` before doing anything else: nothing is planned, filled, saved, or listed.
+  Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together, so no save interleaves with them; reads accept a plain record and a sealed one alike, and a marker in the clear lets a migration a restart cut short finish the next time the key is at hand.
+  There is no recovery: a forgotten passphrase leaves only "erase", which removes every protected record and the vault and keeps the settings.
 - Manifest changes go in `manifests/base.json` unless genuinely browser-specific.
 
 ## Profile
@@ -156,8 +166,8 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   They are a user-defined vocabulary, not a section: the question describes the key `answer.<id>`, and the answer is the value.
   One answer per question, reused across sites; the editor shows them as the "Saved answers" section after Employment.
   A candidate whose label the rules map to a built-in key is saved into that key, never as an answer that duplicates one.
-- The profile is stored in extension storage (`storage.local`) as plain JSON in this version.
-  Encryption with a user passphrase is planned; until it lands, the README and privacy policy must say so plainly.
+- The profile is stored in extension storage (`storage.local`): plain JSON while encryption is off, a sealed envelope per record while it is on (see the encryption invariant).
+  Encryption is opt-in, offered once a profile exists; the README and privacy policy say plainly what is and is not encrypted, that there is no recovery, and that data stored before encryption was turned on may linger in the browser's storage files until they are compacted.
 - Documents live beside the profile, not inside it: a metadata index under `documents` and each file's bytes, base64, under `document:<id>`, so listing never reads a byte.
   The kind vocabulary is `documents/kinds.ts`; adding a kind means a label, a plain-words description (the model reads it), and a pattern for labels and file names, plus a test.
   Identity documents are deliberately not a kind, for the reason government identifiers are not in the profile.
@@ -173,6 +183,8 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
 - Fixtures taken from real sites are anonymized: name them for the kind of form (`ats-application`, `checkout`, `bank-signup`), not the vendor; strip vendor and company names, branding, and tracking ids; keep only the markup that matters (control types, aria, labels, wrappers) and note the pattern it captures in a leading comment.
   The repo is public and fixtures are not an endorsement or a claim about anyone's site.
 - `background/service.test.ts` drives the whole scan-plan-fill round trip, and the read-answers/save-answers round trip, through a fake Platform whose tab is a fixture; extend it when the protocol changes.
+  The fake has session storage and a clock (`clock.now`), and the background runs with few PBKDF2 iterations; the "encryption at rest" block asserts on the raw fake storage that no value, document name, document byte, remembered site, or passphrase is stored while encryption is on.
+  A save sent from inside a migration (`sendDuring`) proves the locks hold; `background/vault.test.ts` covers the Vault alone (auto-lock, the lock-versus-read race, half-migrated stores, resuming a cut-short migration), and `core/src/vault/crypto.test.ts` the crypto.
   The fake tab can have subframes (`frames`, a fixture per frame id) and frames that never answer (`deadFrames`); the "frames" block covers a form embedded in a frame, a page split across frames, and a dead frame.
   `fixtures/screening-questions.html` is the capture fixture; `answered.test-util.ts` fills it in the way a person would (live values, not attributes).
 - `demo/index.html` is the designed demo page, not a fixture: it is tested once, by `demo-page.test.ts`, which says which field the rules must map to which key, what stays for the model, and what is refused.
@@ -180,7 +192,8 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The PDFs in `demo/documents/` are rendered from `demo/documents/src/` by `scripts/render-demo-documents.sh`.
 - Behavior changes require new or updated tests.
 - Exercise per-browser code through the `Platform` interface; don't mock `chrome.*` / `browser.*` inline.
-- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`) with tests; `main.ts` only renders and wires.
+- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`) with tests; `main.ts` only renders and wires.
+  `vault-view.ts` decides which view shows while locked (the unlock view in place of Fill, Profile, and Documents; Settings stays reachable), the Encryption section for each state, the passphrase checks, and the auto-lock choices.
   `panel-state.ts` decides which operation may start (one at a time; no answer read or save while the profile editor has unsaved changes) and when action buttons are disabled.
 
 ## Evals

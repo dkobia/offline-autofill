@@ -1162,6 +1162,100 @@ input.switch:checked::before {
   color: var(--ok);
 }
 
+/* ---- Encryption (settings, the unlock view, the profile's offer) ---- */
+
+/* A form or group whose fields are items of the card's grid, like the server settings. */
+.card-group {
+  display: contents;
+}
+
+.card-text {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#encryption-state {
+  color: var(--ink);
+}
+
+/* The no-recovery warning, shown before the button that commits to it. */
+.card-warning {
+  color: var(--warn);
+}
+
+.card-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Less common actions fold away under a quiet micro-label, like the plan's lists. */
+.card-details {
+  grid-column: 1 / -1;
+}
+
+.card .card-details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.card-details summary {
+  font: 500 10px/1.6 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.card-details .card-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.card-details > .card {
+  margin-top: 10px;
+}
+
+/* The one control in the down color: erasing everything. */
+button.danger {
+  color: var(--down);
+  border-color: var(--down-line);
+  background: var(--down-surface);
+  font-weight: 600;
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--down-surface);
+  border-color: var(--down);
+}
+
+.notice {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notice p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* ---- Remembered fields (settings) ---- */
 
 .sites-list {

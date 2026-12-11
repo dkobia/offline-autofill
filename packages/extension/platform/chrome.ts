@@ -23,6 +23,30 @@ export const platform: Platform = {
     await chrome.storage.local.remove(key);
   },
 
+  async settingKeys(): Promise<string[]> {
+    // getKeys is newer than the minimum version (Chrome 130); before it, every value is read to list the keys.
+    const local = chrome.storage.local;
+    if (typeof local.getKeys === "function") {
+      return local.getKeys();
+    }
+    return Object.keys(await local.get(null));
+  },
+
+  // storage.session keeps its default access level (trusted extension
+  // contexts only): content scripts never see the unlocked vault key.
+  async getSessionValue<T>(key: string, fallback: T): Promise<T> {
+    const stored = await chrome.storage.session.get(key);
+    return (stored[key] as T | undefined) ?? fallback;
+  },
+
+  async setSessionValue<T>(key: string, value: T): Promise<void> {
+    await chrome.storage.session.set({ [key]: value });
+  },
+
+  async removeSessionValue(key: string): Promise<void> {
+    await chrome.storage.session.remove(key);
+  },
+
   sendMessage(message: unknown): Promise<unknown> {
     return chrome.runtime.sendMessage(message);
   },

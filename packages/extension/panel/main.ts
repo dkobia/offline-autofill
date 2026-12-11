@@ -3,7 +3,7 @@
 // how the plan, profile, and documents look comes from the pure view
 // modules next to this file. This module reads, paints, and wires.
 
-import { guessDocumentKind, normalizeDocuments, normalizeProfile, type DocumentKind, type Profile, type StoredDocument } from "@offline-autofill/core";
+import { guessDocumentKind, isProfileEmpty, normalizeDocuments, normalizeProfile, type DocumentKind, type Profile, type StoredDocument } from "@offline-autofill/core";
 import type {
   AddDocumentResponse,
   AnswerCandidate,
@@ -16,6 +16,7 @@ import type {
   GetProfileResponse,
   GetSettingsResponse,
   ListDocumentsResponse,
+  LockedResponse,
   ProbeEngineResponse,
   ReadAnswersResponse,
   SaveAnswersResponse,
@@ -24,6 +25,8 @@ import type {
   SiteMappingsResponse,
   SiteSummary,
   UnmappedField,
+  VaultResponse,
+  VaultState,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
 import { ENGINE_LABELS, acceptsApiKey, endpointAfterSwitch, availableEngines, defaultSettings, isLocalEndpoint, isServerEngine, normalizeSettings } from "../lib/settings";
@@ -80,6 +83,31 @@ import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, p
 import { addEntry, formSections, removeEntry, setValue } from "./profile-form";
 import { describeStatusShort, effectiveStatus, statusView, type BannerView, type DownloadState } from "./status-view";
 import { describesPlan, summaryView, type SummaryState } from "./summary-view";
+import {
+  AUTO_LOCK_HINT,
+  DISABLE_HINT,
+  ENCRYPTION_INTRO,
+  ENTER_PASSPHRASE,
+  NO_RECOVERY,
+  OFFER_TEXT,
+  RESET_WARNING,
+  RETRY_AFTER_UNLOCK,
+  SAVE_AFTER_UNLOCK,
+  SITES_LOCKED,
+  UNLOCK_INTRO,
+  autoLockChoices,
+  encryptionView,
+  isLocked,
+  offerEncryption,
+  passphraseProblem,
+  resetConfirmed,
+  vaultDoneText,
+  vaultErrorText,
+  vaultWorkingText,
+  visibleView,
+  type VaultAction,
+  type ViewId,
+} from "./vault-view";
 
 const el = {
   statusDot: byId<HTMLSpanElement>("status-dot"),
@@ -119,6 +147,39 @@ const el = {
   sitesList: byId<HTMLUListElement>("sites-list"),
   forgetAllSitesButton: byId<HTMLButtonElement>("forget-all-sites-button"),
   sitesStatus: byId<HTMLParagraphElement>("sites-status"),
+  encryptionOffer: byId<HTMLDivElement>("encryption-offer"),
+  encryptionOfferText: byId<HTMLParagraphElement>("encryption-offer-text"),
+  offerOpenButton: byId<HTMLButtonElement>("offer-open-button"),
+  offerDismissButton: byId<HTMLButtonElement>("offer-dismiss-button"),
+  unlockView: byId<HTMLElement>("unlock-view"),
+  unlockIntro: byId<HTMLParagraphElement>("unlock-intro"),
+  unlockForm: byId<HTMLFormElement>("unlock-form"),
+  unlockPassphrase: byId<HTMLInputElement>("unlock-passphrase"),
+  unlockStatus: byId<HTMLParagraphElement>("unlock-status"),
+  resetDetails: byId<HTMLDetailsElement>("reset-details"),
+  resetWarning: byId<HTMLParagraphElement>("reset-warning"),
+  resetConfirm: byId<HTMLInputElement>("reset-confirm"),
+  resetButton: byId<HTMLButtonElement>("reset-button"),
+  encryptionIntro: byId<HTMLParagraphElement>("encryption-intro"),
+  encryptionCard: byId<HTMLDivElement>("encryption-state").closest<HTMLDivElement>(".card")!,
+  encryptionState: byId<HTMLParagraphElement>("encryption-state"),
+  enableForm: byId<HTMLFormElement>("enable-form"),
+  enablePassphrase: byId<HTMLInputElement>("enable-passphrase"),
+  enableAgain: byId<HTMLInputElement>("enable-again"),
+  noRecovery: byId<HTMLParagraphElement>("no-recovery"),
+  encryptionManage: byId<HTMLDivElement>("encryption-manage"),
+  autoLockSelect: byId<HTMLSelectElement>("auto-lock-select"),
+  autoLockHint: byId<HTMLSpanElement>("auto-lock-hint"),
+  lockActions: byId<HTMLDivElement>("lock-actions"),
+  lockButton: byId<HTMLButtonElement>("lock-button"),
+  changeForm: byId<HTMLFormElement>("change-form"),
+  changeCurrent: byId<HTMLInputElement>("change-current"),
+  changeNext: byId<HTMLInputElement>("change-next"),
+  changeAgain: byId<HTMLInputElement>("change-again"),
+  disableForm: byId<HTMLFormElement>("disable-form"),
+  disableHint: byId<HTMLParagraphElement>("disable-hint"),
+  disablePassphrase: byId<HTMLInputElement>("disable-passphrase"),
+  encryptionStatus: byId<HTMLParagraphElement>("encryption-status"),
 };
 
 /** Whether this browser has a built-in model: decides the default engine and whether settings offer it. */
@@ -137,6 +198,13 @@ let filledRefs = new Set<string>();
 let writtenValues = new Map<string, string>();
 /** The guard state (one operation at a time; unsaved editor changes); the decisions are in panel-state.ts. */
 let state: PanelState = INITIAL_STATE;
+/** Whether the stored profile and documents are encrypted, and whether they are open. */
+let vaultState: VaultState = "off";
+/** The view the user chose; while locked, Fill, Profile, and Documents show the unlock view in its place (vault-view.ts). */
+let requestedView: ViewId = "fill-view";
+/** Whether the user said "Not now" to the Profile view's offer of encryption. */
+let offerDismissed = false;
+const OFFER_DISMISSED_KEY = "encryption-offer-dismissed";
 
 /**
  * Whether an operation may start; when it may not, the reason is shown
@@ -170,6 +238,13 @@ function setBusy(flag: boolean): void {
   for (const control of el.profileForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>("input, textarea, button")) {
     control.disabled = flag;
   }
+  // Encryption: one request at a time, and none while a scan or a save runs.
+  for (const root of [el.unlockView, el.encryptionCard]) {
+    for (const control of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) {
+      control.disabled = flag;
+    }
+  }
+  el.resetButton.disabled = flag || !resetConfirmed(el.resetConfirm.value);
 }
 /** Counts scans, so a slow description for an earlier scan is dropped, never painted over a newer one. */
 let describeSeq = 0;
@@ -182,23 +257,30 @@ const SUMMARY_OPEN_KEY = "summary-open";
 // ---- Navigation ---------------------------------------------------------------------
 
 for (const tab of el.tabs) {
-  tab.addEventListener("click", () => showView(tab.dataset.view!));
+  tab.addEventListener("click", () => showView(tab.dataset.view as ViewId));
 }
 
-function showView(viewId: string): void {
-  for (const tab of el.tabs) {
-    tab.setAttribute("aria-selected", String(tab.dataset.view === viewId));
-  }
-  for (const section of document.querySelectorAll<HTMLElement>("main > section")) {
-    section.hidden = section.id !== viewId;
-  }
-  el.profileFooter.hidden = viewId !== "profile-view";
-  if (viewId !== "fill-view") {
-    clearPageHighlight();
-  }
+/** The user chose a view: the tab shows it chosen, and the view or, while locked, the unlock view shows. */
+function showView(viewId: ViewId): void {
+  requestedView = viewId;
+  paintView();
   if (viewId === "settings-view") {
     // A fill since the last look may have remembered a site.
     void loadSites();
+  }
+}
+
+function paintView(): void {
+  const visible = visibleView(requestedView, vaultState);
+  for (const tab of el.tabs) {
+    tab.setAttribute("aria-selected", String(tab.dataset.view === requestedView));
+  }
+  for (const section of document.querySelectorAll<HTMLElement>("main > section")) {
+    section.hidden = section.id !== visible;
+  }
+  el.profileFooter.hidden = visible !== "profile-view";
+  if (visible !== "fill-view") {
+    clearPageHighlight();
   }
 }
 
@@ -354,13 +436,17 @@ async function runScan(): Promise<void> {
   } else {
     renderSummary({ kind: "idle" });
   }
-  let response: ScanResponse | undefined;
+  let response: ScanResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "scan-page" })) as ScanResponse | undefined;
+    response = (await platform.sendMessage({ type: "scan-page" })) as ScanResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
     setBusy(false);
+  }
+  if (isLocked(response)) {
+    void applyVaultState("locked");
+    return;
   }
   if (!response) {
     setRunStatus("The extension’s background didn’t answer. Reload the extension and try again.", "error");
@@ -936,13 +1022,17 @@ async function runAssign(field: UnmappedField, picker: HTMLSelectElement): Promi
   const pickers = Array.from(el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key"));
   const position = pickers.indexOf(picker);
   setBusy(true);
-  let response: AssignFieldResponse | undefined;
+  let response: AssignFieldResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "assign-field", tabId: current.tabId, ref: field.ref, ...choice })) as AssignFieldResponse | undefined;
+    response = (await platform.sendMessage({ type: "assign-field", tabId: current.tabId, ref: field.ref, ...choice })) as AssignFieldResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
     setBusy(false);
+  }
+  if (isLocked(response)) {
+    void applyVaultState("locked");
+    return;
   }
   // A scan since the request owns the plan on screen now.
   if (scan !== current) {
@@ -1060,14 +1150,19 @@ async function runFill(): Promise<void> {
     button.textContent = "Filling…";
   }
   setBusy(true);
-  let response: FillResponse | undefined;
+  let response: FillResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "fill-page", tabId: current.tabId, requests })) as FillResponse | undefined;
+    response = (await platform.sendMessage({ type: "fill-page", tabId: current.tabId, requests })) as FillResponse | LockedResponse | undefined;
   } catch {
     // A rejected message (background gone) reads as no answer below.
     response = undefined;
   } finally {
     setBusy(false);
+  }
+  if (isLocked(response)) {
+    // Nothing was written: the background refused before asking the page.
+    void applyVaultState("locked");
+    return;
   }
   if (scan !== current) {
     return;
@@ -1114,13 +1209,17 @@ async function runReadAnswers(): Promise<void> {
   setRunStatus(READING_STATUS);
   // What the fill actually wrote, so a field still holding it is not offered back as an answer.
   const planned = scan ? plannedValues(scan.plan, filledRefs, writtenValues) : [];
-  let response: ReadAnswersResponse | undefined;
+  let response: ReadAnswersResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "read-answers", planned })) as ReadAnswersResponse | undefined;
+    response = (await platform.sendMessage({ type: "read-answers", planned })) as ReadAnswersResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
     setBusy(false);
+  }
+  if (isLocked(response)) {
+    void applyVaultState("locked");
+    return;
   }
   if (!response) {
     setRunStatus("Couldn’t read the page. Reload the extension and try again.", "error");
@@ -1254,13 +1353,17 @@ async function runSaveAnswers(): Promise<void> {
   }
   // The profile's own Save waits too: a stale whole-profile save queued behind this one would erase what it stores.
   setBusy(true);
-  let response: SaveAnswersResponse | undefined;
+  let response: SaveAnswersResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "save-answers", chosen })) as SaveAnswersResponse | undefined;
+    response = (await platform.sendMessage({ type: "save-answers", chosen })) as SaveAnswersResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
     setBusy(false);
+  }
+  if (isLocked(response)) {
+    void applyVaultState("locked");
+    return;
   }
   if (response) {
     // What was stored is the profile now, whatever the view did meanwhile; the editor had no unsaved changes (see runReadAnswers).
@@ -1376,13 +1479,19 @@ async function saveProfile(): Promise<void> {
     return;
   }
   setBusy(true);
-  let response: GetProfileResponse | undefined;
+  let response: GetProfileResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "save-profile", profile })) as GetProfileResponse | undefined;
+    response = (await platform.sendMessage({ type: "save-profile", profile })) as GetProfileResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
     setBusy(false);
+  }
+  if (isLocked(response)) {
+    // The editor keeps the changes (it is dirty), and says so once unlocked.
+    showStatus(el.profileStatus, SAVE_AFTER_UNLOCK, "error");
+    void applyVaultState("locked");
+    return;
   }
   if (!response) {
     showStatus(el.profileStatus, "Couldn’t save. Reload the extension and try again.", "error");
@@ -1391,6 +1500,7 @@ async function saveProfile(): Promise<void> {
   profile = response.profile;
   state = profileClean(state);
   renderProfile();
+  renderOffer();
   showStatus(el.profileStatus, "Profile saved.", "ok");
 }
 
@@ -1500,7 +1610,12 @@ async function addDocument(file: File): Promise<void> {
     const response = (await platform.sendMessage({
       type: "add-document",
       document: { kind: guessDocumentKind(file.name, file.type), description: "", fileName: file.name, mimeType: file.type, data },
-    })) as AddDocumentResponse | undefined;
+    })) as AddDocumentResponse | LockedResponse | undefined;
+    if (isLocked(response)) {
+      showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
+      void applyVaultState("locked");
+      return;
+    }
     if (!response) {
       showStatus(el.documentsStatus, "Couldn’t save. Reload the extension and try again.", "error");
       return;
@@ -1525,9 +1640,9 @@ async function addDocument(file: File): Promise<void> {
 let documentChanges: Promise<unknown> = Promise.resolve();
 
 /** A document change's answer, or nothing when the background did not answer at all. */
-function changeDocuments(request: object): Promise<ListDocumentsResponse | undefined> {
+function changeDocuments(request: object): Promise<ListDocumentsResponse | LockedResponse | undefined> {
   const next = documentChanges.then(
-    () => platform.sendMessage(request) as Promise<ListDocumentsResponse | undefined>,
+    () => platform.sendMessage(request) as Promise<ListDocumentsResponse | LockedResponse | undefined>,
     () => undefined,
   );
   documentChanges = next.catch(() => undefined);
@@ -1542,6 +1657,10 @@ function editingDocuments(): boolean {
 /** After an unanswered change nothing is known: show what is stored, not what was typed. */
 async function reloadDocuments(): Promise<void> {
   const response = await changeDocuments({ type: "list-documents" });
+  if (isLocked(response)) {
+    void applyVaultState("locked");
+    return;
+  }
   if (response) {
     documents = response.documents;
   }
@@ -1550,6 +1669,11 @@ async function reloadDocuments(): Promise<void> {
 
 async function updateDocument(id: string, kind: DocumentKind, description: string): Promise<void> {
   const response = await changeDocuments({ type: "update-document", id, kind, description });
+  if (isLocked(response)) {
+    showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
+    void applyVaultState("locked");
+    return;
+  }
   if (!response) {
     await reloadDocuments();
     showStatus(el.documentsStatus, "Couldn’t save. Reload the extension and try again.", "error");
@@ -1572,6 +1696,11 @@ async function updateDocument(id: string, kind: DocumentKind, description: strin
 
 async function removeDocument(id: string, fileName: string): Promise<void> {
   const response = await changeDocuments({ type: "remove-document", id });
+  if (isLocked(response)) {
+    showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
+    void applyVaultState("locked");
+    return;
+  }
   if (!response) {
     await reloadDocuments();
     showStatus(el.documentsStatus, "Couldn’t remove it. Reload the extension and try again.", "error");
@@ -1633,6 +1762,8 @@ function settingsFromForm(): Settings {
       useModel: el.useModelInput.checked,
       overwrite: el.overwriteInput.checked,
       summary: el.summaryInput.checked,
+      // Chosen in the Encryption section and saved there on its own.
+      autoLockMinutes: settings.autoLockMinutes,
     },
     defaultSettings(hasBuiltIn),
   );
@@ -1703,7 +1834,280 @@ function showStatus(target: HTMLElement, text: string, tone?: "ok" | "error"): v
   }
 }
 
-// ---- Boot ---------------------------------------------------------------------------
+// ---- Encryption ---------------------------------------------------------------------
+
+el.encryptionOfferText.textContent = OFFER_TEXT;
+el.unlockIntro.textContent = UNLOCK_INTRO;
+el.resetWarning.textContent = RESET_WARNING;
+el.encryptionIntro.textContent = ENCRYPTION_INTRO;
+el.noRecovery.textContent = NO_RECOVERY;
+el.disableHint.textContent = DISABLE_HINT;
+el.autoLockHint.textContent = AUTO_LOCK_HINT;
+
+/**
+ * The vault's state changed, as an answer said. Locking forgets what the
+ * panel showed of the protected data (the plan, the documents, and the
+ * profile unless it holds unsaved changes); unlocking, or erasing from the
+ * locked state, loads it again. Either way the view the user chose comes
+ * back, or the unlock view stands in for it.
+ */
+async function applyVaultState(next: VaultState): Promise<void> {
+  const before = vaultState;
+  vaultState = next;
+  if (next === "locked" && before !== "locked") {
+    forgetProtected();
+  }
+  if (next !== "locked" && before === "locked") {
+    await reloadProtected();
+  }
+  renderEncryption();
+  renderOffer();
+  paintView();
+  if (requestedView === "settings-view" && before !== next) {
+    void loadSites();
+  }
+}
+
+function forgetProtected(): void {
+  clearPageHighlight();
+  scan = null;
+  capture = null;
+  reviewBeforeCapture = undefined;
+  filledRefs = new Set();
+  writtenValues = new Map();
+  // A description still on its way belongs to a page that is no longer on screen.
+  describeSeq++;
+  describedTab = null;
+  renderSummary({ kind: "idle" });
+  el.saveAnswersButton.hidden = true;
+  setRunStatus(null);
+  renderEmpty(false);
+  documents = [];
+  renderDocuments();
+  if (!state.profileDirty) {
+    profile = normalizeProfile(undefined);
+    renderProfile();
+  }
+  renderSitesLocked();
+}
+
+/** The profile (unless the editor holds unsaved changes) and the documents, as stored now. */
+async function reloadProtected(): Promise<void> {
+  const [profileResponse, documentsResponse] = (await Promise.all([
+    platform.sendMessage({ type: "get-profile" }).catch(() => undefined),
+    platform.sendMessage({ type: "list-documents" }).catch(() => undefined),
+  ])) as [GetProfileResponse | LockedResponse | undefined, ListDocumentsResponse | LockedResponse | undefined];
+  if (isLocked(profileResponse) || isLocked(documentsResponse)) {
+    vaultState = "locked";
+    return;
+  }
+  if (profileResponse && !state.profileDirty) {
+    profile = normalizeProfile(profileResponse.profile);
+    state = profileClean(state);
+    renderProfile();
+  }
+  if (documentsResponse) {
+    documents = normalizeDocuments(documentsResponse.documents);
+    renderDocuments();
+  }
+}
+
+function renderEncryption(): void {
+  const view = encryptionView(vaultState, settings.autoLockMinutes);
+  el.encryptionState.textContent = view.status;
+  el.enableForm.hidden = !view.turnOn;
+  el.encryptionManage.hidden = !view.manage;
+  el.lockActions.hidden = !view.lockNow;
+  el.autoLockSelect.replaceChildren();
+  for (const choice of autoLockChoices(settings.autoLockMinutes)) {
+    const option = document.createElement("option");
+    option.value = String(choice.value);
+    option.textContent = choice.label;
+    el.autoLockSelect.append(option);
+  }
+  el.autoLockSelect.value = String(settings.autoLockMinutes);
+}
+
+function renderOffer(): void {
+  el.encryptionOffer.hidden = !offerEncryption({ state: vaultState, hasData: !isProfileEmpty(profile) || documents.length > 0, dismissed: offerDismissed });
+}
+
+el.offerOpenButton.addEventListener("click", () => {
+  showView("settings-view");
+  el.enablePassphrase.focus();
+});
+el.offerDismissButton.addEventListener("click", () => {
+  offerDismissed = true;
+  void platform.setSetting(OFFER_DISMISSED_KEY, true);
+  renderOffer();
+  el.profileForm.querySelector<HTMLElement>("input, textarea")?.focus();
+});
+
+/**
+ * One encryption request: the working text where the user is looking, the
+ * state the answer reports applied, then what happened. Every passphrase
+ * field is emptied afterwards, whatever the answer.
+ */
+async function runVault(action: VaultAction, message: object, target: HTMLElement): Promise<VaultResponse | undefined> {
+  if (!start("vault")) {
+    return undefined;
+  }
+  setBusy(true);
+  showStatus(target, vaultWorkingText(action));
+  let response: VaultResponse | undefined;
+  try {
+    response = (await platform.sendMessage(message)) as VaultResponse | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    setBusy(false);
+  }
+  for (const input of [el.unlockPassphrase, el.enablePassphrase, el.enableAgain, el.changeCurrent, el.changeNext, el.changeAgain, el.disablePassphrase]) {
+    input.value = "";
+  }
+  if (!response) {
+    showStatus(target, NO_BACKGROUND, "error");
+    return undefined;
+  }
+  await applyVaultState(response.state);
+  if (!response.ok) {
+    showStatus(target, vaultErrorText(response), "error");
+    return response;
+  }
+  showStatus(target, vaultDoneText(action), "ok");
+  return response;
+}
+
+/** A field that must not be empty: says so and takes focus. */
+function required(input: HTMLInputElement, target: HTMLElement): boolean {
+  if (input.value !== "") {
+    return true;
+  }
+  showStatus(target, ENTER_PASSPHRASE, "error");
+  input.focus();
+  return false;
+}
+
+el.unlockForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void unlock();
+});
+
+async function unlock(): Promise<void> {
+  if (!required(el.unlockPassphrase, el.unlockStatus)) {
+    return;
+  }
+  const response = await runVault("unlock", { type: "vault-unlock", passphrase: el.unlockPassphrase.value }, el.unlockStatus);
+  if (response?.ok) {
+    // The view the user chose is back; the status line stays behind on the hidden unlock view.
+    el.unlockStatus.hidden = true;
+  } else {
+    el.unlockPassphrase.focus();
+  }
+}
+
+el.resetConfirm.addEventListener("input", () => {
+  el.resetButton.disabled = state.busy || !resetConfirmed(el.resetConfirm.value);
+});
+el.resetButton.addEventListener("click", () => void reset());
+
+async function reset(): Promise<void> {
+  if (!resetConfirmed(el.resetConfirm.value)) {
+    return;
+  }
+  const response = await runVault("reset", { type: "vault-reset" }, el.unlockStatus);
+  if (!response?.ok) {
+    return;
+  }
+  el.resetConfirm.value = "";
+  el.resetButton.disabled = true;
+  el.resetDetails.open = false;
+  el.unlockStatus.hidden = true;
+  // Nothing is stored now: the profile is where to start again.
+  showView("profile-view");
+  showStatus(el.profileStatus, vaultDoneText("reset"), "ok");
+}
+
+el.enableForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void enable();
+});
+
+async function enable(): Promise<void> {
+  const problem = passphraseProblem(el.enablePassphrase.value, el.enableAgain.value);
+  if (problem) {
+    showStatus(el.encryptionStatus, problem, "error");
+    el.enablePassphrase.focus();
+    return;
+  }
+  const response = await runVault("enable", { type: "vault-enable", passphrase: el.enablePassphrase.value }, el.encryptionStatus);
+  if (response?.ok) {
+    el.lockButton.focus();
+  }
+}
+
+el.lockButton.addEventListener("click", () => void runVault("lock", { type: "vault-lock" }, el.encryptionStatus));
+
+el.changeForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void change();
+});
+
+async function change(): Promise<void> {
+  if (!required(el.changeCurrent, el.encryptionStatus)) {
+    return;
+  }
+  const problem = passphraseProblem(el.changeNext.value, el.changeAgain.value);
+  if (problem) {
+    showStatus(el.encryptionStatus, problem, "error");
+    el.changeNext.focus();
+    return;
+  }
+  const response = await runVault("change", { type: "vault-change", current: el.changeCurrent.value, next: el.changeNext.value }, el.encryptionStatus);
+  if (response?.ok) {
+    el.changeForm.closest("details")?.removeAttribute("open");
+  } else {
+    el.changeCurrent.focus();
+  }
+}
+
+el.disableForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void disable();
+});
+
+async function disable(): Promise<void> {
+  if (!required(el.disablePassphrase, el.encryptionStatus)) {
+    return;
+  }
+  const response = await runVault("disable", { type: "vault-disable", passphrase: el.disablePassphrase.value }, el.encryptionStatus);
+  if (response?.ok) {
+    el.disableForm.closest("details")?.removeAttribute("open");
+    el.enablePassphrase.focus();
+  } else {
+    el.disablePassphrase.focus();
+  }
+}
+
+/** Saved on its own, from the stored settings, so unsaved edits to the model settings above are neither saved nor lost. */
+el.autoLockSelect.addEventListener("change", () => void saveAutoLock(Number(el.autoLockSelect.value)));
+
+async function saveAutoLock(minutes: number): Promise<void> {
+  let response: GetSettingsResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "save-settings", settings: { ...settings, autoLockMinutes: minutes } })) as GetSettingsResponse | undefined;
+  } catch {
+    response = undefined;
+  }
+  if (!response) {
+    renderEncryption();
+    showStatus(el.encryptionStatus, NO_BACKGROUND, "error");
+    return;
+  }
+  settings = { ...settings, autoLockMinutes: response.settings.autoLockMinutes };
+  renderEncryption();
+  showStatus(el.encryptionStatus, "Saved.", "ok");
+}
 
 // ---- Remembered fields --------------------------------------------------------------
 
@@ -1713,17 +2117,32 @@ el.forgetAllSitesButton.addEventListener("click", () => void forgetSites());
 const NO_BACKGROUND = "The extension’s background didn’t answer. Reload the extension and try again.";
 
 async function loadSites(): Promise<void> {
-  let response: SiteMappingsResponse | undefined;
+  let response: SiteMappingsResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "list-site-mappings" })) as SiteMappingsResponse | undefined;
+    response = (await platform.sendMessage({ type: "list-site-mappings" })) as SiteMappingsResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
+  }
+  if (isLocked(response)) {
+    // Settings stays open while locked; only the sites wait for the passphrase.
+    renderSitesLocked();
+    void applyVaultState("locked");
+    return;
   }
   if (!response) {
     showStatus(el.sitesStatus, NO_BACKGROUND, "error");
     return;
   }
   renderSites(response.sites);
+}
+
+function renderSitesLocked(): void {
+  const item = document.createElement("li");
+  item.className = "site-empty";
+  item.textContent = SITES_LOCKED;
+  el.sitesList.replaceChildren(item);
+  el.forgetAllSitesButton.disabled = true;
+  el.sitesStatus.hidden = true;
 }
 
 function renderSites(sites: SiteSummary[]): void {
@@ -1759,11 +2178,16 @@ function renderSites(sites: SiteSummary[]): void {
 /** Forgets one site's remembered fields, or every site's. */
 async function forgetSites(host?: string): Promise<void> {
   const request = host === undefined ? { type: "clear-site-mappings" } : { type: "clear-site-mappings", host };
-  let response: SiteMappingsResponse | undefined;
+  let response: SiteMappingsResponse | LockedResponse | undefined;
   try {
-    response = (await platform.sendMessage(request)) as SiteMappingsResponse | undefined;
+    response = (await platform.sendMessage(request)) as SiteMappingsResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
+  }
+  if (isLocked(response)) {
+    renderSitesLocked();
+    void applyVaultState("locked");
+    return;
   }
   if (!response) {
     showStatus(el.sitesStatus, NO_BACKGROUND, "error");
@@ -1780,20 +2204,36 @@ async function forgetSites(host?: string): Promise<void> {
 }
 
 async function boot(): Promise<void> {
-  const [settingsResponse, profileResponse, documentsResponse, open] = (await Promise.all([
+  const [settingsResponse, vaultResponse, profileResponse, documentsResponse, open, dismissed] = (await Promise.all([
     platform.sendMessage({ type: "get-settings" }),
+    platform.sendMessage({ type: "vault-status" }),
     platform.sendMessage({ type: "get-profile" }),
     platform.sendMessage({ type: "list-documents" }),
     platform.getSetting(SUMMARY_OPEN_KEY, true),
-  ])) as [GetSettingsResponse | undefined, GetProfileResponse | undefined, ListDocumentsResponse | undefined, unknown];
+    platform.getSetting(OFFER_DISMISSED_KEY, false),
+  ])) as [
+    GetSettingsResponse | undefined,
+    VaultResponse | undefined,
+    GetProfileResponse | LockedResponse | undefined,
+    ListDocumentsResponse | LockedResponse | undefined,
+    unknown,
+    unknown,
+  ];
   settings = normalizeSettings(settingsResponse?.settings, defaultSettings(hasBuiltIn));
-  profile = normalizeProfile(profileResponse?.profile);
+  // A protected answer that says locked outranks a status read a moment before the auto-lock struck.
+  const locked = isLocked(profileResponse) || isLocked(documentsResponse);
+  vaultState = locked ? "locked" : (vaultResponse?.state ?? "off");
+  profile = normalizeProfile(isLocked(profileResponse) ? undefined : profileResponse?.profile);
   state = profileClean(state);
-  documents = normalizeDocuments(documentsResponse?.documents);
+  documents = normalizeDocuments(isLocked(documentsResponse) ? undefined : documentsResponse?.documents);
   summaryOpen = open !== false;
+  offerDismissed = dismissed === true;
   renderSettings();
   renderProfile();
   renderDocuments();
+  renderEncryption();
+  renderOffer();
+  paintView();
   await probe();
 }
 

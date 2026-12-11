@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import {
+  PBKDF2_ITERATIONS,
+  RecordUnreadable,
+  WrongPassphrase,
+  createVault,
+  exportKey,
+  importKey,
+  isEnvelope,
+  isVaultRecord,
+  openRecord,
+  openVault,
+  passphraseAcceptable,
+  rewrapVault,
+  sealRecord,
+} from "./crypto";
+
+// Few iterations keep the tests fast; the count is a parameter for exactly that.
+const FAST = 1_000;
+
+const profile = { identity: { firstName: "Ada", lastName: "Lovelace" }, contact: { email: "ada@example.com" } };
+
+describe("vault crypto", () => {
+  it("derives with PBKDF2-SHA256 at 600,000 iterations unless told otherwise", () => {
+    expect(PBKDF2_ITERATIONS).toBe(600_000);
+  });
+
+  it("seals a record and opens it again, with nothing of the value in the envelope", async () => {
+    const { record, dataKey } = await createVault("correct horse", FAST);
+    expect(isVaultRecord(record)).toBe(true);
+    expect(record.kdf).toMatchObject({ name: "PBKDF2", hash: "SHA-256", iterations: FAST });
+    const sealed = await sealRecord(dataKey, "profile", profile);
+    expect(isEnvelope(sealed)).toBe(true);
+    expect(JSON.stringify(sealed)).not.toContain("Ada");
+    expect(JSON.stringify(sealed)).not.toContain("example.com");
+    expect(await openRecord(dataKey, "profile", sealed)).toEqual(profile);
+
+    // The unwrapped key opens what the original sealed.
+    const reopened = await openVault(record, "correct horse");
+    expect(await openRecord(reopened, "profile", sealed)).toEqual(profile);
+  });
+
+  it("uses a fresh IV for every write", async () => {
+    const { dataKey } = await createVault("correct horse", FAST);
+    const first = await sealRecord(dataKey, "profile", profile);
+    const second = await sealRecord(dataKey, "profile", profile);
+    expect(first.iv).not.toBe(second.iv);
+    expect(first.data).not.toBe(second.data);
+  });
+
+  it("refuses a wrong passphrase by the unwrap's own authentication", async () => {
+    const { record } = await createVault("correct horse", FAST);
+    await expect(openVault(record, "wrong horse")).rejects.toBeInstanceOf(WrongPassphrase);
+    await expect(openVault(record, "")).rejects.toBeInstanceOf(WrongPassphrase);
+  });
+
+  it("refuses an envelope moved to another storage key, or altered", async () => {
+    const { dataKey } = await createVault("correct horse", FAST);
+    const sealed = await sealRecord(dataKey, "document:a", "UERG");
+    await expect(openRecord(dataKey, "document:b", sealed)).rejects.toBeInstanceOf(RecordUnreadable);
+    const altered = { ...sealed, data: sealed.data.slice(0, -4) + (sealed.data.endsWith("AAAA") ? "BBBB" : "AAAA") };
+    await expect(openRecord(dataKey, "document:a", altered)).rejects.toBeInstanceOf(RecordUnreadable);
+    // Another vault's key opens nothing either.
+    const other = await createVault("correct horse", FAST);
+    await expect(openRecord(other.dataKey, "document:a", sealed)).rejects.toBeInstanceOf(RecordUnreadable);
+  });
+
+  it("tells an envelope from every plain record the extension stores", () => {
+    expect(isEnvelope({ vault: 1, iv: "a", data: "b" })).toBe(true);
+    expect(isEnvelope(profile)).toBe(false);
+    expect(isEnvelope([{ id: "x", kind: "resume" }])).toBe(false);
+    expect(isEnvelope("JVBERi0xLjQ=")).toBe(false);
+    expect(isEnvelope({ version: 1, sites: {} })).toBe(false);
+    expect(isEnvelope(undefined)).toBe(false);
+    expect(isEnvelope(null)).toBe(false);
+    expect(isEnvelope({ vault: 2, iv: "a", data: "b" })).toBe(false);
+    expect(isEnvelope({ vault: 1, iv: 1, data: "b" })).toBe(false);
+  });
+
+  it("re-wraps the same data key under a new passphrase, leaving sealed records readable", async () => {
+    const { record, dataKey } = await createVault("correct horse", FAST);
+    const sealed = await sealRecord(dataKey, "profile", profile);
+    const next = await rewrapVault(record, dataKey, "battery staple", FAST);
+    expect(next.kdf.salt).not.toBe(record.kdf.salt);
+    await expect(openVault(next, "correct horse")).rejects.toBeInstanceOf(WrongPassphrase);
+    const key = await openVault(next, "battery staple");
+    expect(await openRecord(key, "profile", sealed)).toEqual(profile);
+  });
+
+  it("exports and imports the data key for the session copy", async () => {
+    const { dataKey } = await createVault("correct horse", FAST);
+    const sealed = await sealRecord(dataKey, "profile", profile);
+    const copy = await importKey(await exportKey(dataKey));
+    expect(await openRecord(copy, "profile", sealed)).toEqual(profile);
+  });
+
+  it("derives the same key from a passphrase typed in either Unicode form", async () => {
+    const composed = "café au lait";
+    const decomposed = "café au lait";
+    const { record } = await createVault(composed, FAST);
+    await expect(openVault(record, decomposed)).resolves.toBeDefined();
+  });
+
+  it("seals large records, such as a document's bytes", async () => {
+    const { dataKey } = await createVault("correct horse", FAST);
+    const bytes = "A".repeat(3 * 1024 * 1024);
+    const sealed = await sealRecord(dataKey, "document:big", bytes);
+    expect(await openRecord(dataKey, "document:big", sealed)).toBe(bytes);
+  });
+
+  it("accepts a passphrase of at least eight characters", () => {
+    expect(passphraseAcceptable("1234567")).toBe(false);
+    expect(passphraseAcceptable("12345678")).toBe(true);
+    // Characters, not UTF-16 units.
+    expect(passphraseAcceptable("😀😀😀😀")).toBe(false);
+  });
+
+  it("refuses records it did not write", async () => {
+    const { record } = await createVault("correct horse", FAST);
+    expect(isVaultRecord({ ...record, version: 2 })).toBe(false);
+    expect(isVaultRecord({ ...record, kdf: { ...record.kdf, iterations: 0 } })).toBe(false);
+    expect(isVaultRecord({ ...record, kdf: { ...record.kdf, name: "scrypt" } })).toBe(false);
+    expect(isVaultRecord({ ...record, wrapped: undefined })).toBe(false);
+    expect(isVaultRecord(null)).toBe(false);
+    await expect(openVault({ ...record, version: 2 } as never, "correct horse")).rejects.toBeInstanceOf(TypeError);
+  });
+});

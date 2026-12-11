@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation } from "./panel-state";
 
-const OPERATIONS: Operation[] = ["scan", "fill", "assign", "read-answers", "save-answers", "save-profile"];
+const OPERATIONS: Operation[] = ["scan", "fill", "assign", "read-answers", "save-answers", "save-profile", "vault"];
 
 describe("canStart", () => {
   it("lets anything start from rest, and nothing while an operation runs", () => {
@@ -18,6 +18,8 @@ describe("canStart", () => {
     expect(canStart(dirty, "scan")).toEqual({ ok: true });
     expect(canStart(dirty, "fill")).toEqual({ ok: true });
     expect(canStart(dirty, "save-profile")).toEqual({ ok: true });
+    // Encryption rewrites what is stored, not the editor's copy, which is saved afterwards like any other.
+    expect(canStart(dirty, "vault")).toEqual({ ok: true });
   });
 
   it("reports busy before unsaved changes, and lets answers through once the profile is saved", () => {

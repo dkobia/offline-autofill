@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   applyAssignments,
   buildSummaryPrompt,
+  isEnvelope,
   collectFields,
   collectFormContext,
   collectUploads,
@@ -38,13 +39,15 @@ import type {
   ScanResponse,
   Settings,
   SiteMappingsResponse,
+  VaultResponse,
 } from "@offline-autofill/shared";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { BuiltInModel, MessageHandler, Platform } from "../platform/types";
 import { EngineError, type EngineClient } from "./engines";
 import { splitRef } from "./frame-refs";
-import { SITE_MAPPINGS_KEY, startBackground } from "./service";
+import { DOCUMENTS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, startBackground } from "./service";
+import { VAULT_KEY, VAULT_SESSION_KEY } from "./storage-keys";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "fixtures");
 
@@ -57,6 +60,10 @@ function loadFixture(source: string): Document {
 interface Harness {
   send(message: unknown): Promise<unknown>;
   storage: Map<string, unknown>;
+  /** storage.session: memory only, cleared when the browser closes. */
+  session: Map<string, unknown>;
+  /** The time the background reads, in ms; tests move it to pass the auto-lock. */
+  clock: { now: number };
   document: Document;
   engine: EngineClient;
   /** Every write request the tab received, in order. */
@@ -85,10 +92,18 @@ interface HarnessOptions {
   deadFrames?: number[];
   /** Each frame's hostname, by frame id; the top frame is "jobs.example.com" and subframes "ats.example" unless given. */
   hosts?: Record<number, string>;
+  /** Storage as a previous run of the background left it. */
+  storage?: Map<string, unknown>;
+  session?: Map<string, unknown>;
 }
 
+/** Few PBKDF2 iterations keep the tests fast; the count is a parameter for exactly that. */
+const TEST_ITERATIONS = 1_000;
+
 function harness(fixture: string, engine?: Partial<EngineClient>, options: HarnessOptions = {}): Harness {
-  const storage = new Map<string, unknown>();
+  const storage = options.storage ?? new Map<string, unknown>();
+  const session = options.session ?? new Map<string, unknown>();
+  const clock = { now: Date.UTC(2026, 11, 11, 9) };
   const document = loadFixture(fixture);
   const writes: WriteRequest[] = [];
   const reads = { count: 0 };
@@ -113,6 +128,10 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
       }
       storage.delete(key);
     },
+    settingKeys: async () => [...storage.keys()],
+    getSessionValue: async (key, fallback) => (session.has(key) ? (session.get(key) as never) : fallback),
+    setSessionValue: async (key, value) => void session.set(key, value),
+    removeSessionValue: async (key) => void session.delete(key),
     sendMessage: async () => undefined,
     sendTabMessage: async (_tabId, message, frameId) => {
       const target = frameId === 0 ? document : frames.get(frameId);
@@ -158,7 +177,12 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
     summarizeForm: vi.fn(async () => undefined as FormSummary | undefined),
     ...engine,
   };
-  const deps: Parameters<typeof startBackground>[0] = { platform, createEngine: options.createEngine ?? (() => client) };
+  const deps: Parameters<typeof startBackground>[0] = {
+    platform,
+    createEngine: options.createEngine ?? (() => client),
+    now: () => clock.now,
+    vaultIterations: TEST_ITERATIONS,
+  };
   if (options.summaryTimeoutMs !== undefined) {
     deps.summaryTimeoutMs = options.summaryTimeoutMs;
   }
@@ -166,6 +190,8 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
   return {
     send: (message) => handler!(message, undefined) ?? Promise.resolve(undefined),
     storage,
+    session,
+    clock,
     document,
     engine: client,
     writes,
@@ -201,7 +227,7 @@ const profile = {
   address: [{ line1: "12 St James's Square", city: "London", region: "CA", country: "United Kingdom" }],
 };
 
-const settings: Settings = { engine: "ollama", endpoint: "http://localhost:11434", model: "m", apiKey: "", useModel: true, overwrite: false, summary: true };
+const settings: Settings = { engine: "ollama", endpoint: "http://localhost:11434", model: "m", apiKey: "", useModel: true, overwrite: false, summary: true, autoLockMinutes: 15 };
 
 const summary: FormSummary = { purpose: "A job application.", howTo: ["Fill in the sections"], notes: [] };
 
@@ -1461,5 +1487,289 @@ describe("highlighting a review row's control", () => {
   it("finds nothing in a frame that does not answer", async () => {
     const h = harness(page, undefined, { deadFrames: [9] });
     expect(await h.send({ type: "highlight-field", tabId: 7, ref: "9@#code", scroll: true })).toEqual({ found: false });
+  });
+});
+
+describe("encryption at rest", () => {
+  const PASSPHRASE = "correct horse";
+  const MINUTE = 60_000;
+
+  /** A profile, a document, and a remembered site, all stored plain, as before encryption is turned on. */
+  async function stocked(): Promise<{ h: Harness; scan: Extract<ScanResponse, { ok: true }>; documentId: string }> {
+    const h = harness("job-application.html");
+    await h.send({ type: "save-profile", profile });
+    await h.send({ type: "save-settings", settings: { ...settings, useModel: false } });
+    const added = (await h.send({ type: "add-document", document: cv })) as AddDocumentResponse;
+    if (!added.ok) throw new Error(added.message);
+    const scan = (await h.send({ type: "scan-page" })) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    const assigned = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 })) as AssignFieldResponse;
+    expect(assigned).toMatchObject({ ok: true, remembered: true });
+    expect(h.storage.has(SITE_MAPPINGS_KEY)).toBe(true);
+    return { h, scan, documentId: added.documents[0]!.id };
+  }
+
+  /** What must never be found in storage while encryption is on: values, document names and bytes, the remembered site. */
+  const SECRETS = ["Ada", "Lovelace", "ada@example.com", "St James", "London", "cv.pdf", "Tailored", cv.data, "jobs.example.com", "identity.lastName"];
+
+  function expectSealed(h: Harness): void {
+    const clear = new Set([SETTINGS_KEY, VAULT_KEY, "document-orphans"]);
+    for (const [key, value] of h.storage) {
+      if (!clear.has(key)) expect(isEnvelope(value), key).toBe(true);
+    }
+    const raw = JSON.stringify([...h.storage]);
+    for (const secret of [...SECRETS, PASSPHRASE]) {
+      expect(raw).not.toContain(secret);
+    }
+    expect(JSON.stringify([...h.session])).not.toContain(PASSPHRASE);
+  }
+
+  async function vault(h: Harness, message: object): Promise<VaultResponse> {
+    return (await h.send(message)) as VaultResponse;
+  }
+
+  it("turns on by sealing the profile, the documents, and the remembered sites, and keeps working unlocked", async () => {
+    const { h } = await stocked();
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off" });
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expectSealed(h);
+    expect(h.storage.has(VAULT_KEY)).toBe(true);
+    expect(h.session.has(VAULT_SESSION_KEY)).toBe(true);
+
+    // Unlocked, everything works as before, and what is written is sealed.
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
+    const scan = (await withDataTransfer(() => h.send({ type: "scan-page" }))) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    expect(scan.plan.assignments.find((a) => a.label === "Preferred pronouns")).toMatchObject({ value: "Lovelace", source: "user" });
+    const fill = (await withDataTransfer(() =>
+      h.send({
+        type: "fill-page",
+        tabId: scan.tabId,
+        requests: [...scan.plan.assignments.map((a) => ({ ref: a.ref, value: a.value })), ...scan.plan.attachments.map((a) => ({ ref: a.ref, documentId: a.documentId }))],
+      }),
+    )) as FillResponse;
+    expect(fill.outcome.filled.length).toBeGreaterThan(0);
+    await h.send({ type: "save-profile", profile: { ...profile, contact: { email: "ada@example.com", phone: "+44 20 7946 0000" } } });
+    await h.send({ type: "add-document", document: { ...cv, fileName: "letter.pdf", kind: "cover-letter" } });
+    expectSealed(h);
+    expect(JSON.stringify([...h.storage])).not.toContain("letter.pdf");
+    expect(JSON.stringify([...h.storage])).not.toContain("7946");
+
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "wrong-state", state: "unlocked" });
+  });
+
+  it("refuses a passphrase shorter than eight characters, and stays off", async () => {
+    const { h } = await stocked();
+    expect(await vault(h, { type: "vault-enable", passphrase: "short" })).toMatchObject({ ok: false, error: "weak-passphrase", state: "off" });
+    expect(await vault(h, { type: "vault-enable" })).toMatchObject({ ok: false, error: "weak-passphrase", state: "off" });
+    expect(h.storage.has(VAULT_KEY)).toBe(false);
+    expect(h.storage.get(PROFILE_KEY)).toMatchObject({ identity: { firstName: "Ada" } });
+  });
+
+  it("answers every protected request with the one locked answer while locked, and touches neither the page nor storage", async () => {
+    const { h, scan, documentId } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    expect(await vault(h, { type: "vault-lock" })).toEqual({ ok: true, state: "locked" });
+    expect(h.session.has(VAULT_SESSION_KEY)).toBe(false);
+    const before = new Map(h.storage);
+    const ref = scan.plan.assignments[0]!.ref;
+    const requests = [
+      { type: "get-profile" },
+      { type: "save-profile", profile },
+      { type: "list-documents" },
+      { type: "add-document", document: cv },
+      { type: "update-document", id: documentId, kind: "resume", description: "x" },
+      { type: "remove-document", id: documentId },
+      { type: "scan-page" },
+      { type: "fill-page", tabId: scan.tabId, requests: [{ ref, value: "Ada" }, { ref: "#cv", documentId }] },
+      { type: "read-answers", planned: [] },
+      { type: "save-answers", chosen: [] },
+      { type: "assign-field", tabId: scan.tabId, ref, key: "identity.firstName", entry: 0 },
+      { type: "list-site-mappings" },
+      { type: "clear-site-mappings" },
+      { type: "clear-site-mappings", host: "jobs.example.com" },
+    ];
+    for (const request of requests) {
+      expect(await h.send(request), request.type).toEqual({ locked: true });
+    }
+    expect(h.writes).toEqual([]);
+    expect(h.reads.count).toBe(0);
+    expect(h.storage).toEqual(before);
+
+    // What needs no protected data still answers.
+    expect(await h.send({ type: "get-settings" })).toMatchObject({ settings: { useModel: false } });
+    expect(await h.send({ type: "describe-page" })).toMatchObject({ ok: true });
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "locked" });
+  });
+
+  it("unlocks with the right passphrase only, and serves the stored data again", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    await vault(h, { type: "vault-lock" });
+    expect(await vault(h, { type: "vault-unlock", passphrase: "wrong horse" })).toEqual({
+      ok: false,
+      error: "wrong-passphrase",
+      message: "That passphrase is not right.",
+      state: "locked",
+    });
+    expect(await vault(h, { type: "vault-unlock", passphrase: 42 })).toMatchObject({ ok: false, error: "wrong-passphrase" });
+    expect(await h.send({ type: "get-profile" })).toEqual({ locked: true });
+    expect(await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada", lastName: "Lovelace" });
+    expect(((await h.send({ type: "list-documents" })) as ListDocumentsResponse).documents).toEqual([expect.objectContaining({ fileName: "cv.pdf", description: "Tailored" })]);
+    expect(((await h.send({ type: "list-site-mappings" })) as SiteMappingsResponse).sites).toEqual([expect.objectContaining({ host: "jobs.example.com" })]);
+  });
+
+  it("stays unlocked across a worker restart, and is locked once the browser has closed", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    const restarted = harness("job-application.html", undefined, { storage: h.storage, session: h.session });
+    expect(((await restarted.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
+    const reopened = harness("job-application.html", undefined, { storage: h.storage });
+    expect(await vault(reopened, { type: "vault-status" })).toEqual({ ok: true, state: "locked" });
+    expect(await reopened.send({ type: "get-profile" })).toEqual({ locked: true });
+  });
+
+  it("locks itself after the auto-lock time without use, and never with the setting at 0", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    h.clock.now += 14 * MINUTE;
+    expect(await h.send({ type: "get-profile" })).toHaveProperty("profile");
+    h.clock.now += 14 * MINUTE;
+    expect(await h.send({ type: "list-documents" })).toHaveProperty("documents");
+    h.clock.now += 15 * MINUTE;
+    expect(await h.send({ type: "scan-page" })).toEqual({ locked: true });
+    expect(h.session.has(VAULT_SESSION_KEY)).toBe(false);
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "locked" });
+
+    // The setting stays readable while locked, and applies at the next use.
+    await h.send({ type: "save-settings", settings: { ...settings, useModel: false, autoLockMinutes: 0 } });
+    await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE });
+    h.clock.now += 1_000 * MINUTE;
+    expect(await h.send({ type: "get-profile" })).toHaveProperty("profile");
+  });
+
+  it("reads a half-migrated store, some records plain and some sealed", async () => {
+    const { h } = await stocked();
+    const plainProfile = h.storage.get(PROFILE_KEY);
+    const plainIndex = h.storage.get(DOCUMENTS_KEY);
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    // As a migration cut short would leave it: the profile and the index still plain, the bytes and sites sealed.
+    h.storage.set(PROFILE_KEY, plainProfile);
+    h.storage.set(DOCUMENTS_KEY, plainIndex);
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
+    const scan = (await h.send({ type: "scan-page" })) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    expect(scan.plan.assignments.find((a) => a.label === "Preferred pronouns")).toMatchObject({ value: "Lovelace" });
+    expect(scan.plan.attachments).toEqual([expect.objectContaining({ fileName: "cv.pdf" })]);
+    // The next write of a record seals it.
+    await h.send({ type: "save-profile", profile });
+    expect(isEnvelope(h.storage.get(PROFILE_KEY))).toBe(true);
+  });
+
+  it("turns off by putting every record back as it was, with the passphrase only", async () => {
+    const { h } = await stocked();
+    const original = new Map(h.storage);
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    await vault(h, { type: "vault-lock" });
+    expect(await vault(h, { type: "vault-disable", passphrase: "wrong horse" })).toMatchObject({ ok: false, error: "wrong-passphrase", state: "locked" });
+    expectSealed(h);
+    expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "off" });
+    expect(h.storage).toEqual(original);
+    expect(h.session.size).toBe(0);
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
+  });
+
+  it("changes the passphrase, keeping every record as it was sealed", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    const sealedProfile = h.storage.get(PROFILE_KEY);
+    expect(await vault(h, { type: "vault-change", current: "wrong horse", next: "battery staple" })).toMatchObject({ ok: false, error: "wrong-passphrase" });
+    expect(await vault(h, { type: "vault-change", current: PASSPHRASE, next: "short" })).toMatchObject({ ok: false, error: "weak-passphrase" });
+    expect(await vault(h, { type: "vault-change", current: PASSPHRASE, next: "battery staple" })).toEqual({ ok: true, state: "unlocked" });
+    expect(h.storage.get(PROFILE_KEY)).toBe(sealedProfile);
+    expect(JSON.stringify([...h.storage])).not.toContain("battery staple");
+    await vault(h, { type: "vault-lock" });
+    expect(await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "wrong-passphrase" });
+    expect(await vault(h, { type: "vault-unlock", passphrase: "battery staple" })).toEqual({ ok: true, state: "unlocked" });
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
+  });
+
+  it("erases the profile, documents, and remembered sites without the passphrase, keeping settings", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    await vault(h, { type: "vault-lock" });
+    expect(await vault(h, { type: "vault-reset" })).toEqual({ ok: true, state: "off" });
+    expect([...h.storage.keys()]).toEqual([SETTINGS_KEY]);
+    expect(h.session.size).toBe(0);
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile).toMatchObject({ identity: {}, contact: {} });
+    expect(await h.send({ type: "list-documents" })).toEqual({ documents: [] });
+    expect(await h.send({ type: "list-site-mappings" })).toEqual({ sites: [] });
+    expect(await vault(h, { type: "vault-reset" })).toMatchObject({ ok: false, error: "wrong-state", state: "off" });
+  });
+
+  /** Sends `message` from inside the next storage write of `key` (mid-migration), once; the answer arrives with the returned promise. */
+  function sendDuring(h: Harness, key: string, message: object): { answer: () => Promise<unknown> } {
+    const write = h.platform.setSetting;
+    let answer: Promise<unknown> | undefined;
+    h.platform.setSetting = async (storageKey, value) => {
+      if (storageKey === key && !answer) {
+        answer = h.send(message);
+      }
+      return write(storageKey, value);
+    };
+    return { answer: () => answer ?? Promise.reject(new Error(`no write of ${key}`)) };
+  }
+
+  it("lets no save land inside a turn-on: it waits, and is sealed", async () => {
+    const { h } = await stocked();
+    const edited = { ...profile, identity: { firstName: "Augusta", lastName: "King" } };
+    // Sent as the migration starts, before the vault record is written.
+    const save = sendDuring(h, "vault-migration", { type: "save-profile", profile: edited });
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expect(await save.answer()).toMatchObject({ profile: { identity: { firstName: "Augusta" } } });
+    expectSealed(h);
+    expect(JSON.stringify([...h.storage])).not.toContain("Augusta");
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Augusta" });
+  });
+
+  it("lets no save land inside a turn-off: it waits, and is stored plain", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    const edited = { ...profile, identity: { firstName: "Augusta", lastName: "King" } };
+    // Sent the moment the profile is written back plain, with the vault record still there.
+    const save = sendDuring(h, PROFILE_KEY, { type: "save-profile", profile: edited });
+    expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "off" });
+    expect(await save.answer()).toMatchObject({ profile: { identity: { firstName: "Augusta" } } });
+    expect(h.storage.get(PROFILE_KEY)).toMatchObject({ identity: { firstName: "Augusta" } });
+    for (const value of h.storage.values()) expect(isEnvelope(value)).toBe(false);
+  });
+
+  it("answers a fill with what it wrote when a lock lands while the page is being written", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    const scan = (await h.send({ type: "scan-page" })) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    const ask = h.platform.sendTabMessage;
+    h.platform.sendTabMessage = async (tabId, message, frameId) => {
+      if ((message as ContentRequest).type === "apply-fill") await vault(h, { type: "vault-lock" });
+      return ask(tabId, message, frameId);
+    };
+    const fill = (await h.send({ type: "fill-page", tabId: scan.tabId, requests: scan.plan.assignments.map((a) => ({ ref: a.ref, value: a.value })) })) as FillResponse;
+    expect(fill.outcome.filled.length).toBe(scan.plan.assignments.length);
+    expect(await h.send({ type: "get-profile" })).toEqual({ locked: true });
+  });
+
+  it("finishes a turn-on a restart cut short when the passphrase is next given", async () => {
+    const { h } = await stocked();
+    const plainProfile = h.storage.get(PROFILE_KEY);
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    h.storage.set("vault-migration", "seal");
+    h.storage.set(PROFILE_KEY, plainProfile);
+    const reopened = harness("job-application.html", undefined, { storage: h.storage });
+    expect(await vault(reopened, { type: "vault-unlock", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expectSealed(reopened);
+    expect(reopened.storage.has("vault-migration")).toBe(false);
   });
 });

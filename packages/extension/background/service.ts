@@ -13,6 +13,13 @@
 // never reads a byte. Data is written before its index entry and removed
 // after it, so the index never points at bytes that are not there.
 //
+// The profile, the document index, each document's bytes, and the remembered
+// sites are read and written only through the Vault (vault.ts), which seals
+// them when encryption is on. While it is locked, every request that touches
+// them is answered `{ locked: true }` and nothing is planned, filled, saved,
+// or listed. Turning encryption on or off, and erasing, run under the
+// profile, document, and site locks, so no save interleaves with them.
+//
 // MV3 constraint honored by startBackground: no top-level await, and all
 // listeners are registered synchronously when it is called at load.
 
@@ -84,6 +91,7 @@ import type {
   GetSettingsResponse,
   HighlightResponse,
   ListDocumentsResponse,
+  LockedResponse,
   NewDocument,
   ProbeEngineResponse,
   CollectAnswersResponse,
@@ -94,32 +102,16 @@ import type {
   Settings,
   SiteMappingsResponse,
   UnmappedField,
+  VaultResponse,
 } from "@offline-autofill/shared";
 import type { Platform } from "../platform/types";
 import { defaultSettings, modelSelected, normalizeSettings } from "../lib/settings";
 import { EngineError, type EngineClient } from "./engines";
 import { qualifyRef, splitRef } from "./frame-refs";
+import { DOCUMENTS_KEY, DOCUMENT_ORPHANS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey } from "./storage-keys";
+import { VaultLocked, VaultRefused, createVaultStore } from "./vault";
 
-export const SETTINGS_KEY = "settings";
-export const PROFILE_KEY = "profile";
-export const DOCUMENTS_KEY = "documents";
-/**
- * Fields the user confirmed, per site: a frame's hostname, the field's
- * signature, and the key it takes. No value, no answer, no document.
- */
-export const SITE_MAPPINGS_KEY = "site-mappings";
-/**
- * Ids whose bytes may exist without an index entry. An id is written here
- * before its bytes are touched (adding, removing) and cleared once the
- * operation completes, so whatever a failure or a restart leaves behind is
- * known, and the next document operation deletes it.
- */
-export const DOCUMENT_ORPHANS_KEY = "document-orphans";
-
-/** Where a stored document's bytes live, base64. */
-export function documentDataKey(id: string): string {
-  return `document:${id}`;
-}
+export { DOCUMENTS_KEY, DOCUMENT_ORPHANS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey } from "./storage-keys";
 
 /** A local model can take a while on weak hardware; past this the outline stands alone. */
 export const SUMMARY_TIMEOUT_MS = 90_000;
@@ -158,13 +150,23 @@ export interface BackgroundDeps {
   createEngine: (settings: Settings) => EngineClient;
   /** Overridable for tests; production uses SUMMARY_TIMEOUT_MS. */
   summaryTimeoutMs?: number;
+  /** The clock the auto-lock reads; tests move it. */
+  now?: () => number;
+  /** PBKDF2 iterations for a new or re-wrapped vault; tests pass few. */
+  vaultIterations?: number;
 }
 
-export function startBackground({ platform, createEngine, summaryTimeoutMs = SUMMARY_TIMEOUT_MS }: BackgroundDeps): void {
+export function startBackground({ platform, createEngine, summaryTimeoutMs = SUMMARY_TIMEOUT_MS, now, vaultIterations }: BackgroundDeps): void {
   platform.initPanelBehavior();
 
   /** A fresh install uses the browser's built-in model where there is one; a saved choice is kept as saved. */
   const defaults = defaultSettings(platform.builtInModel !== undefined);
+  const vault = createVaultStore({
+    platform,
+    autoLockMinutes: async () => (await loadSettings()).autoLockMinutes,
+    ...(now ? { now } : {}),
+    ...(vaultIterations !== undefined ? { iterations: vaultIterations } : {}),
+  });
 
   // Keyed by engine, model, endpoint, and the exact prompt text: the same
   // form on the same model gives the same answer (temperature 0). Lives and
@@ -174,6 +176,27 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   const summaryInFlight = new Map<string, Promise<FormSummary | undefined>>();
   /** Each tab's last scan, oldest first. */
   const scans = new Map<number, ScanState>();
+
+  // Every change to the index is a read-modify-write; two at once (edits to
+  // two cards saved back to back, two panels adding) would drop one. They
+  // run one after another instead.
+  let documentWrites: Promise<unknown> = Promise.resolve();
+  let siteWrites: Promise<unknown> = Promise.resolve();
+  let profileWrites: Promise<unknown> = Promise.resolve();
+
+  /**
+   * A request that reads or writes protected data: answered `{ locked: true }`
+   * when the vault is locked, checked before anything else so the answer is
+   * the same whatever else is wrong, and again wherever a lock lands mid-way.
+   */
+  function guarded<T>(run: () => Promise<T>): Promise<T | LockedResponse> {
+    return vault.ensureOpen().then(run).catch((error: unknown) => {
+      if (error instanceof VaultLocked) {
+        return { locked: true } as const;
+      }
+      throw error;
+    });
+  }
 
   platform.onMessage((message) => {
     const request = message as BackgroundRequest;
@@ -187,70 +210,112 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       case "probe-engine":
         return probeEngine(normalizeSettings(request.settings, defaults));
       case "get-profile":
-        return loadProfile().then((profile): GetProfileResponse => ({ profile }));
+        return guarded(() => loadProfile().then((profile): GetProfileResponse => ({ profile })));
       case "save-profile": {
         const profile = normalizeProfile(request.profile);
-        return withProfileLock(() => platform.setSetting(PROFILE_KEY, profile).then((): GetProfileResponse => ({ profile })));
+        return guarded(() => withProfileLock(() => vault.write(PROFILE_KEY, profile).then((): GetProfileResponse => ({ profile }))));
       }
       case "list-documents":
-        return withDocumentLock(async (): Promise<ListDocumentsResponse> => {
-          await sweepOrphans();
-          return { documents: await loadDocuments() };
-        });
+        return guarded(() =>
+          withDocumentLock(async (): Promise<ListDocumentsResponse> => {
+            await sweepOrphans();
+            return { documents: await loadDocuments() };
+          }),
+        );
       case "add-document":
-        return addDocument(request.document);
+        return guarded(() => addDocument(request.document));
       case "update-document":
-        return updateDocument(request.id, request.kind, request.description);
+        return guarded(() => updateDocument(request.id, request.kind, request.description));
       case "remove-document":
-        return removeDocument(request.id);
+        return guarded(() => removeDocument(request.id));
       case "scan-page":
-        return scanPage();
+        return guarded(() => scanPage());
       case "describe-page":
         return describePage();
       case "fill-page":
-        return fillPage(request.tabId, request.requests);
+        return guarded(() => fillPage(request.tabId, request.requests));
       case "read-answers":
-        return readAnswers(Array.isArray(request.planned) ? request.planned : []);
+        return guarded(() => readAnswers(Array.isArray(request.planned) ? request.planned : []));
       case "save-answers":
-        return saveAnswers(Array.isArray(request.chosen) ? request.chosen : []);
+        return guarded(() => saveAnswers(Array.isArray(request.chosen) ? request.chosen : []));
       case "assign-field":
-        return assignField(request.tabId, request.ref, request.key, request.entry);
+        return guarded(() => assignField(request.tabId, request.ref, request.key, request.entry));
       case "highlight-field":
         return highlightField(request.tabId, request.ref, request.scroll === true);
       case "clear-highlight":
         return clearPageHighlight(request.tabId).then(() => ({}));
       case "list-site-mappings":
-        return loadSiteMappings().then((store): SiteMappingsResponse => ({ sites: siteList(store) }));
+        return guarded(() => loadSiteMappings().then((store): SiteMappingsResponse => ({ sites: siteList(store) })));
       case "clear-site-mappings": {
         // Every site only when no host is named; a host that is not a string forgets nothing.
         const all = request.host === undefined;
-        return changeSiteMappings((store) => (all ? forgetSites(store) : typeof request.host === "string" ? forgetSites(store, request.host) : store)).then(
-          (store): SiteMappingsResponse => ({ sites: siteList(store) }),
+        return guarded(() =>
+          changeSiteMappings((store) => (all ? forgetSites(store) : typeof request.host === "string" ? forgetSites(store, request.host) : store)).then(
+            (store): SiteMappingsResponse => ({ sites: siteList(store) }),
+          ),
         );
       }
+      case "vault-status":
+        return answerVault(async () => undefined);
+      case "vault-enable":
+        return answerVault(() => withAllLocks(() => vault.enable(text(request.passphrase))));
+      case "vault-unlock":
+        return answerVault(() =>
+          withAllLocks(async () => {
+            await vault.unlock(text(request.passphrase));
+            // A migration cut short is finished now that the key is at hand; failing that, at the next unlock.
+            await vault.resume().catch(() => undefined);
+          }),
+        );
+      case "vault-lock":
+        return answerVault(() => vault.lock());
+      case "vault-change":
+        return answerVault(() => withAllLocks(() => vault.change(text(request.current), text(request.next))));
+      case "vault-disable":
+        return answerVault(() => withAllLocks(() => vault.disable(text(request.passphrase))));
+      case "vault-reset":
+        return answerVault(() =>
+          withAllLocks(async () => {
+            await vault.reset();
+            // What the last scans signed is gone with the sites it pointed into.
+            scans.clear();
+          }),
+        );
       default:
         return undefined;
     }
   });
+
+  // A migration a restart cut short is finished as soon as the key is at
+  // hand; started here, not awaited, so the listener above stays registered
+  // synchronously at load.
+  void withAllLocks(() => vault.resume()).catch(() => undefined);
+
+  /** Runs a vault request and answers with the state after it, and why it failed when it did. Never a passphrase. */
+  async function answerVault(run: () => Promise<void>): Promise<VaultResponse> {
+    try {
+      await run();
+    } catch (error) {
+      const state = await vault.state().catch(() => "locked" as const);
+      if (error instanceof VaultRefused) {
+        return { ok: false, error: error.code, message: error.message, state };
+      }
+      return { ok: false, error: "storage", message: `Couldn’t change the stored data: ${errorText(error)}`, state };
+    }
+    return { ok: true, state: await vault.state() };
+  }
 
   async function loadSettings(): Promise<Settings> {
     return normalizeSettings(await platform.getSetting(SETTINGS_KEY, undefined), defaults);
   }
 
   async function loadProfile(): Promise<Profile> {
-    return normalizeProfile(await platform.getSetting(PROFILE_KEY, undefined));
+    return normalizeProfile(await vault.read(PROFILE_KEY));
   }
 
   async function loadDocuments(): Promise<StoredDocument[]> {
-    return normalizeDocuments(await platform.getSetting(DOCUMENTS_KEY, undefined));
+    return normalizeDocuments(await vault.read(DOCUMENTS_KEY));
   }
-
-  // Every change to the index is a read-modify-write; two at once (edits to
-  // two cards saved back to back, two panels adding) would drop one. They
-  // run one after another instead.
-  let documentWrites: Promise<unknown> = Promise.resolve();
-  let siteWrites: Promise<unknown> = Promise.resolve();
-  let profileWrites: Promise<unknown> = Promise.resolve();
 
   /** Profile writes run one after another, so a save that reads, changes, and writes cannot lose another's change. */
   function withProfileLock<T>(run: () => Promise<T>): Promise<T> {
@@ -259,22 +324,36 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     return next;
   }
 
+  function withSiteLock<T>(run: () => Promise<T>): Promise<T> {
+    const next = siteWrites.then(run, run);
+    siteWrites = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * Every protected write waits: turning encryption on or off rewrites
+   * every protected record, and a save between its read and its write would
+   * be lost or left plain. Always taken in this order, and no other path
+   * holds two of these locks, so they cannot deadlock.
+   */
+  function withAllLocks<T>(run: () => Promise<T>): Promise<T> {
+    return withProfileLock(() => withDocumentLock(() => withSiteLock(run)));
+  }
+
   async function loadSiteMappings(): Promise<SiteMappings> {
-    return normalizeSiteMappings(await platform.getSetting(SITE_MAPPINGS_KEY, undefined));
+    return normalizeSiteMappings(await vault.read(SITE_MAPPINGS_KEY));
   }
 
   /** Reads, changes, and writes the remembered fields under their own lock, so concurrent changes never lose one. */
   function changeSiteMappings(change: (store: SiteMappings) => SiteMappings): Promise<SiteMappings> {
-    const next = siteWrites.then(async () => {
+    return withSiteLock(async () => {
       const before = await loadSiteMappings();
       const after = change(before);
       if (after !== before) {
-        await platform.setSetting(SITE_MAPPINGS_KEY, after);
+        await vault.write(SITE_MAPPINGS_KEY, after);
       }
       return after;
     });
-    siteWrites = next.catch(() => undefined);
-    return next;
   }
 
   /** Remembers entries per site, and says whether they were stored; a failure costs only the next visit, never this fill. */
@@ -313,6 +392,13 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
 
   function errorText(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+  }
+
+  /** A lock landing mid-way is the request's answer, never a storage failure to report. */
+  function rethrowLocked(error: unknown): void {
+    if (error instanceof VaultLocked) {
+      throw error;
+    }
   }
 
   async function loadOrphans(): Promise<string[]> {
@@ -365,7 +451,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         continue;
       }
       try {
-        await platform.removeSetting(documentDataKey(id));
+        await vault.remove(documentDataKey(id));
       } catch {
         remaining.push(id);
       }
@@ -408,16 +494,17 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       }
       let documents: StoredDocument[];
       try {
-        await platform.setSetting(documentDataKey(document.id), data);
+        await vault.write(documentDataKey(document.id), data);
         documents = [...(await loadDocuments()), document];
-        await platform.setSetting(DOCUMENTS_KEY, documents);
+        await vault.write(DOCUMENTS_KEY, documents);
       } catch (error) {
         // Bytes without an index entry are unreachable: take them back out
         // now, or, that failing, leave the recorded intent for the next sweep.
-        await platform
-          .removeSetting(documentDataKey(document.id))
+        await vault
+          .remove(documentDataKey(document.id))
           .then(() => clearIntent(document.id))
           .catch(() => undefined);
+        rethrowLocked(error);
         return { ok: false, error: "storage", message: `Couldn’t store the file: ${errorText(error)}` };
       }
       // Outside the try: the document is stored, and nothing after this may undo that.
@@ -432,9 +519,10 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       const before = await loadDocuments();
       const documents = normalizeDocuments(before.map((document) => (document.id === id ? { ...document, kind, description } : document)));
       try {
-        await platform.setSetting(DOCUMENTS_KEY, documents);
+        await vault.write(DOCUMENTS_KEY, documents);
         return { documents };
       } catch (error) {
+        rethrowLocked(error);
         return { documents: before, error: `Couldn’t save the change: ${errorText(error)}` };
       }
     });
@@ -453,19 +541,20 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       try {
         // Intent first, so bytes that outlive their entry are always known.
         await noteIntent(id);
-        await platform.setSetting(DOCUMENTS_KEY, documents);
+        await vault.write(DOCUMENTS_KEY, documents);
       } catch (error) {
         await clearIntent(id);
+        rethrowLocked(error);
         return { documents: before, error: `Couldn’t remove it: ${errorText(error)}` };
       }
       try {
-        await platform.removeSetting(documentDataKey(id));
+        await vault.remove(documentDataKey(id));
       } catch (error) {
         // Put the entry back so the bytes stay reachable and removable; if
         // even that fails, the recorded intent has the next sweep delete
         // them. What is answered is what storage actually holds.
-        await platform
-          .setSetting(DOCUMENTS_KEY, before)
+        await vault
+          .write(DOCUMENTS_KEY, before)
           .then(() => clearIntent(id))
           .catch(() => undefined);
         return { documents: await loadDocuments(), error: `Couldn’t remove it: ${errorText(error)}` };
@@ -479,7 +568,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   /** A stored document as the tab receives it, or nothing when it is gone. */
   async function loadDocumentFile(id: string): Promise<FilePayload | undefined> {
     const document = (await loadDocuments()).find((entry) => entry.id === id);
-    const data = await platform.getSetting<unknown>(documentDataKey(id), undefined);
+    const data = await vault.read(documentDataKey(id));
     if (!document || typeof data !== "string" || data === "") {
       return undefined;
     }
@@ -761,7 +850,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   function saveAnswers(chosen: AnswerCandidate[]): Promise<SaveAnswersResponse> {
     return withProfileLock(async () => {
       const { profile, outcome } = applyAnswers(await loadProfile(), chosen);
-      await platform.setSetting(PROFILE_KEY, profile);
+      await vault.write(PROFILE_KEY, profile);
       return { profile, outcome };
     });
   }
@@ -1018,7 +1107,9 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       filled.push(...applied.outcome.filled.map((ref) => qualifyRef(frameId, ref)));
       failed.push(...applied.outcome.failed.map((failure) => ({ ...failure, ref: qualifyRef(frameId, failure.ref) })));
     }
-    await learnFromFill(tabId, requests, filled);
+    // What the page now holds is the answer: learning is for the next visit,
+    // and a lock or a storage failure on the way costs only that.
+    await learnFromFill(tabId, requests, filled).catch(() => undefined);
     return { outcome: { filled, failed } };
   }
 }
@@ -1027,6 +1118,11 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
 interface FrameAnswer<T> {
   frameId: number;
   answer: T;
+}
+
+/** A string as sent, or empty: a passphrase that is not a string matches nothing. */
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 /** An array as sent, or nothing: a malformed or older answer is not trusted for what it lacks. */
