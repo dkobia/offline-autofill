@@ -131,6 +131,9 @@ export type BackgroundRequest =
   /** The user's own key for a field nobody could map, from the scan on screen; remembered for the field's site. */
   | { type: "assign-field"; tabId: number; ref: string; key: string; entry: number }
   | { type: "list-site-mappings" }
+  /** Outlines a review row's control on the page; `scroll` brings it into view. Only the ref goes to the page. */
+  | { type: "highlight-field"; tabId: number; ref: string; scroll: boolean }
+  | { type: "clear-highlight"; tabId: number }
   /** Forgets one site's remembered fields, or every site's when no host is given. */
   | { type: "clear-site-mappings"; host?: string };
 
@@ -186,6 +189,11 @@ export type AssignFieldResponse =
   /** `remembered` says whether the choice was stored for the site (a page without a hostname, or a failed write, keeps it for this fill only). */
   | { ok: true; plan: FillPlan; remembered: boolean }
   | { ok: false; error: AssignErrorCode; message: string };
+
+/** Whether the page found the control the ref names. */
+export interface HighlightResponse {
+  found: boolean;
+}
 
 /** The sites whose fields are remembered, most recently changed first. */
 export interface SiteMappingsResponse {
@@ -254,6 +262,8 @@ export type ContentRequest =
   | { type: "apply-fill"; requests: WriteRequest[] }
   | { type: "describe-form" }
   | { type: "get-page-url" }
+  | { type: "highlight"; ref: string; scroll: boolean }
+  | { type: "clear-highlight" }
   /** The page's fields and the values of those the user filled in; asked only when the user clicks "Save answers". */
   | { type: "collect-answers" };
 

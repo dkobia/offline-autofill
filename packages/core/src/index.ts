@@ -85,6 +85,7 @@ export {
 } from "./documents/store";
 
 export { selectorPath, resolveRef } from "./forms/selector";
+export { showHighlight, clearHighlight, highlightTarget, HIGHLIGHT_ATTRIBUTE, type HighlightOptions } from "./forms/highlight";
 export {
   collectFields,
   defaultEnvironment,
@@ -160,7 +161,11 @@ export {
   planAttachments,
   matchOption,
   shapeDate,
+  editorFor,
   type Assignment,
+  type EditorInputType,
+  type EntryChoice,
+  type ValueEditor,
   type Attachment,
   type AttachmentChoice,
   type AttachInput,

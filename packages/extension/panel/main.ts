@@ -60,10 +60,13 @@ import {
   nothingFitsText,
   parseChoiceValue,
   planRows,
+  rowTag,
   scanErrorText,
   scanSummary,
+  shownValue,
   skipText,
   withAssigned,
+  type PlanRow,
 } from "./plan-view";
 import { SITES_EMPTY, SITES_INTRO, forgottenText, siteRows } from "./sites-view";
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation, type PanelState } from "./panel-state";
@@ -123,6 +126,8 @@ let scan: Extract<ScanResponse, { ok: true }> | null = null;
 let capture: Extract<ReadAnswersResponse, { ok: true }> | null = null;
 /** The refs the fill actually wrote since the last scan, so "Save answers" does not offer the plan's own values back. */
 let filledRefs = new Set<string>();
+/** What the fill wrote where the user edited the value in review, as read back from the page. */
+let writtenValues = new Map<string, string>();
 /** The guard state (one operation at a time; unsaved editor changes); the decisions are in panel-state.ts. */
 let state: PanelState = INITIAL_STATE;
 
@@ -150,8 +155,9 @@ function setBusy(flag: boolean): void {
   for (const button of el.planOutput.querySelectorAll<HTMLButtonElement>("button")) {
     button.disabled = actionDisabled(state, button.dataset.idle === "true");
   }
-  for (const picker of el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key")) {
-    picker.disabled = flag;
+  // Pickers and review values too: a fill writes what they held when it started.
+  for (const control of el.planOutput.querySelectorAll<ValueControl>("select.assign-key, .plan-edit, select.plan-entry")) {
+    control.disabled = flag;
   }
   // The editor too: an edit made while a save is in flight would be overwritten by what the save stores.
   for (const control of el.profileForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>("input, textarea, button")) {
@@ -180,6 +186,9 @@ function showView(viewId: string): void {
     section.hidden = section.id !== viewId;
   }
   el.profileFooter.hidden = viewId !== "profile-view";
+  if (viewId !== "fill-view") {
+    clearPageHighlight();
+  }
   if (viewId === "settings-view") {
     // A fill since the last look may have remembered a site.
     void loadSites();
@@ -319,6 +328,8 @@ async function runScan(): Promise<void> {
   capture = null;
   scan = null;
   filledRefs = new Set();
+  writtenValues = new Map();
+  clearPageHighlight();
   // Saving answers is the step after a scan: the button appears once the
   // extension has read this page, and goes away while it reads it again.
   el.saveAnswersButton.hidden = true;
@@ -501,6 +512,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
   const ticked = new Map<string, boolean>();
   const files = new Map<string, string>();
   const outcomes = new Map<string, "filled" | "failed">();
+  const edits = new Map<string, KeptEdit>();
   let unmappedOpen = false;
   if (keep) {
     for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
@@ -511,6 +523,10 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
     }
     for (const select of el.planOutput.querySelectorAll<HTMLSelectElement>("select.plan-file[data-ref]")) {
       files.set(select.dataset.ref!, select.value);
+    }
+    for (const editor of el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]")) {
+      const entry = el.planOutput.querySelector<HTMLSelectElement>(`select.plan-entry[data-ref="${CSS.escape(editor.dataset.ref!)}"]`);
+      edits.set(editor.dataset.ref!, { value: editor.value, planned: editor.dataset.planned ?? "", entry: entry?.value });
     }
     unmappedOpen = el.planOutput.querySelector<HTMLDetailsElement>("details.unmapped-details")?.open ?? false;
   }
@@ -535,6 +551,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
   for (const row of rows) {
     const label = document.createElement("label");
     label.className = "plan-row";
+    label.dataset.highlightRef = row.ref;
     const outcome = outcomes.get(row.ref);
     if (outcome) label.classList.add(outcome);
     const checkbox = document.createElement("input");
@@ -562,18 +579,24 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
       }
       select.value = files.get(row.ref) ?? row.file.documentId;
       value = select;
+    } else if (row.edit) {
+      value = valueEditor(row, row.edit, edits.get(row.ref));
     } else {
       value = document.createElement("span");
       value.className = "plan-value";
       value.textContent = row.value;
     }
     label.append(checkbox, name, value);
-    if (row.tag) {
-      const tag = document.createElement("span");
-      tag.className = "plan-tag";
-      tag.textContent = row.tag;
-      label.append(tag);
-    }
+    // Always present, so an edit can say so; empty when the mapping is confident and unedited.
+    const tag = document.createElement("span");
+    tag.className = "plan-tag";
+    tag.dataset.source = row.tag;
+    tag.textContent = row.tag;
+    tag.hidden = row.tag === "";
+    label.append(tag);
+    const entries = row.edit && row.edit.entries.length > 1 ? entryPicker(row, row.edit.entries, value as ValueControl, edits.get(row.ref)) : undefined;
+    if (entries) label.append(entries);
+    if (value.classList.contains("plan-edit")) markEdited(value as ValueControl);
     list.append(label);
   }
   el.planOutput.append(list);
@@ -598,11 +621,166 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
     el.planOutput.append(
       detailsList(
         `Skipped (${response.plan.skipped.length})`,
-        response.plan.skipped.map((skip) => `${skip.label ?? skip.key}: ${skipText(skip.reason)}`),
+        response.plan.skipped.map((skip) => ({ text: `${skip.label ?? skip.key}: ${skipText(skip.reason)}`, ref: skip.ref })),
       ),
     );
   }
 }
+
+/** A review value's control: the field's own options, several lines, or one line of the input's type. */
+type ValueControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+/** What a repaint keeps of a row the user touched: the value it holds, the planned value it is compared with, the entry picked. */
+interface KeptEdit {
+  value: string;
+  planned: string;
+  entry: string | undefined;
+}
+
+/**
+ * The planned value as a quiet control the user may change for this fill
+ * only. `data-planned` is what the plan put there (or the entry the user
+ * switched to); the row reads "edited" while the value differs from it.
+ */
+function valueEditor(row: PlanRow, edit: NonNullable<PlanRow["edit"]>, kept: KeptEdit | undefined): ValueControl {
+  let control: ValueControl;
+  if (edit.editor.kind === "choice") {
+    const select = document.createElement("select");
+    for (const choice of edit.editor.options) {
+      const option = document.createElement("option");
+      option.value = choice.value;
+      option.textContent = choice.label || choice.value;
+      select.append(option);
+    }
+    control = select;
+  } else if (edit.editor.kind === "multiline") {
+    const area = document.createElement("textarea");
+    area.rows = 3;
+    control = area;
+  } else {
+    const input = document.createElement("input");
+    input.type = edit.editor.type;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    control = input;
+  }
+  control.className = `plan-value plan-edit plan-edit-${edit.editor.kind}`;
+  control.dataset.ref = row.ref;
+  control.dataset.planned = kept?.planned ?? edit.value;
+  control.value = kept?.value ?? edit.value;
+  control.setAttribute("aria-label", `Value for ${row.label}`);
+  control.disabled = state.busy;
+  const changed = () => {
+    markEdited(control);
+    // Changing a value is a wish to fill it.
+    const box = control.closest(".plan-row")?.querySelector<HTMLInputElement>("input[type=checkbox]");
+    if (box && !box.checked && control.value !== control.dataset.planned) {
+      box.checked = true;
+      updateFillButton();
+    }
+  };
+  control.addEventListener("input", changed);
+  control.addEventListener("change", changed);
+  return control;
+}
+
+/** The other entries of a repeating section that fill the field; picking one puts its value in the row. */
+function entryPicker(row: PlanRow, entries: NonNullable<PlanRow["edit"]>["entries"], control: ValueControl, kept: KeptEdit | undefined): HTMLSelectElement {
+  const picker = document.createElement("select");
+  picker.className = "plan-entry";
+  picker.dataset.ref = row.ref;
+  picker.setAttribute("aria-label", `Which entry fills ${row.label}`);
+  picker.disabled = state.busy;
+  for (const choice of entries) {
+    const option = document.createElement("option");
+    option.value = String(choice.entry);
+    option.textContent = choice.label;
+    picker.append(option);
+  }
+  picker.value = kept?.entry ?? String(row.edit!.entry);
+  picker.addEventListener("change", () => {
+    const choice = entries.find((candidate) => String(candidate.entry) === picker.value);
+    if (!choice) return;
+    control.dataset.planned = choice.value;
+    control.value = choice.value;
+    markEdited(control);
+  });
+  return picker;
+}
+
+/** Tags the row "edited" while its value differs from the planned one. */
+function markEdited(control: ValueControl): void {
+  const row = control.closest(".plan-row");
+  const tag = row?.querySelector<HTMLElement>(".plan-tag");
+  const edited = control.value !== control.dataset.planned;
+  row?.classList.toggle("edited", edited);
+  if (tag) {
+    tag.textContent = rowTag(tag.dataset.source ?? "", edited);
+    tag.hidden = tag.textContent === "";
+  }
+}
+
+/** The value a row will fill: what its control holds now, else the planned value. */
+function chosenValue(ref: string, planned: string): string {
+  for (const control of el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]")) {
+    if (control.dataset.ref === ref) {
+      return control.value;
+    }
+  }
+  return planned;
+}
+
+// ---- Highlighting the control a row fills ---------------------------------------------
+
+/** The ref outlined on the page now, and whether it was scrolled to. */
+let highlighted: { ref: string; scrolled: boolean } | null = null;
+
+/** Outlines a row's control on the page; a pointer passing over never scrolls, a focus or a click does. */
+function highlightRow(ref: string, scroll: boolean): void {
+  if (!scan || state.busy) {
+    return;
+  }
+  if (highlighted?.ref === ref && (highlighted.scrolled || !scroll)) {
+    return;
+  }
+  highlighted = { ref, scrolled: scroll };
+  void platform.sendMessage({ type: "highlight-field", tabId: scan.tabId, ref, scroll }).catch(() => undefined);
+}
+
+function clearPageHighlight(): void {
+  if (!highlighted || !scan) {
+    highlighted = null;
+    return;
+  }
+  highlighted = null;
+  void platform.sendMessage({ type: "clear-highlight", tabId: scan.tabId }).catch(() => undefined);
+}
+
+function rowRef(target: EventTarget | null): string | undefined {
+  return target instanceof Element ? target.closest<HTMLElement>("[data-highlight-ref]")?.dataset.highlightRef : undefined;
+}
+
+el.planOutput.addEventListener("pointerover", (event) => {
+  const ref = rowRef(event.target);
+  if (ref) highlightRow(ref, false);
+});
+el.planOutput.addEventListener("focusin", (event) => {
+  const ref = rowRef(event.target);
+  if (ref) highlightRow(ref, true);
+});
+el.planOutput.addEventListener("click", (event) => {
+  const ref = rowRef(event.target);
+  if (ref) highlightRow(ref, true);
+});
+el.planOutput.addEventListener("pointerleave", () => {
+  if (!el.planOutput.contains(document.activeElement)) clearPageHighlight();
+});
+el.planOutput.addEventListener("focusout", (event) => {
+  const next = event.relatedTarget;
+  if (!(next instanceof Node) || !el.planOutput.contains(next)) clearPageHighlight();
+});
+// Closing the panel must not leave an outline on the page.
+window.addEventListener("pagehide", clearPageHighlight);
 
 /** "Not recognized", each field with a picker of what the user may assign it. */
 function unmappedList(fields: UnmappedField[], open: boolean): HTMLDetailsElement {
@@ -616,6 +794,7 @@ function unmappedList(fields: UnmappedField[], open: boolean): HTMLDetailsElemen
   for (const field of fields) {
     const item = document.createElement("li");
     item.className = "unmapped-row";
+    item.dataset.highlightRef = field.ref;
     const label = document.createElement("span");
     label.className = "unmapped-label";
     label.textContent = field.label;
@@ -706,7 +885,7 @@ async function runAssign(field: UnmappedField, picker: HTMLSelectElement): Promi
   target?.focus();
 }
 
-function detailsList(summaryText: string, items: string[]): HTMLDetailsElement {
+function detailsList(summaryText: string, items: { text: string; ref?: string }[]): HTMLDetailsElement {
   const details = document.createElement("details");
   details.className = "plan-details";
   const summary = document.createElement("summary");
@@ -714,7 +893,8 @@ function detailsList(summaryText: string, items: string[]): HTMLDetailsElement {
   const ul = document.createElement("ul");
   for (const item of items) {
     const li = document.createElement("li");
-    li.textContent = item;
+    li.textContent = item.text;
+    if (item.ref) li.dataset.highlightRef = item.ref;
     ul.append(li);
   }
   details.append(summary, ul);
@@ -765,9 +945,10 @@ async function runFill(): Promise<void> {
   // may replace the plan meanwhile, and a response for a plan that is no
   // longer on screen is dropped rather than painted onto the new one.
   const current = scan;
+  clearPageHighlight();
   const { refs, files } = selectedRefs();
   const requests: FillRequest[] = [
-    ...current.plan.assignments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, value: a.value })),
+    ...current.plan.assignments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, value: chosenValue(a.ref, a.value) })),
     ...current.plan.attachments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, documentId: chosenDocument(a.ref, a.documentId) })),
   ];
   const button = document.getElementById("fill-button") as HTMLButtonElement | null;
@@ -790,6 +971,11 @@ async function runFill(): Promise<void> {
   const outcome = response?.outcome ?? { filled: [], failed: requests.map((r) => ({ ref: r.ref, reason: "unresolvable" as const })) };
   for (const ref of outcome.filled) {
     filledRefs.add(ref);
+    const assignment = current.plan.assignments.find((a) => a.ref === ref);
+    const sent = requests.find((r): r is { ref: string; value: string } => r.ref === ref && "value" in r);
+    if (assignment && sent && sent.value !== assignment.value) {
+      writtenValues.set(ref, shownValue(assignment.editor, sent.value));
+    }
   }
   setRunStatus(fillSummary(outcome, files), outcome.filled.length === 0 ? "error" : undefined);
   const failed = new Set(outcome.failed.map((f) => f.ref));
@@ -820,7 +1006,7 @@ async function runReadAnswers(): Promise<void> {
   setBusy(true);
   setRunStatus(READING_STATUS);
   // What the fill actually wrote, so a field still holding it is not offered back as an answer.
-  const planned = scan ? plannedValues(scan.plan, filledRefs) : [];
+  const planned = scan ? plannedValues(scan.plan, filledRefs, writtenValues) : [];
   let response: ReadAnswersResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "read-answers", planned })) as ReadAnswersResponse | undefined;

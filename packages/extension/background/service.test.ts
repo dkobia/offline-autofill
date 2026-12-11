@@ -12,6 +12,9 @@ import {
   collectFormContext,
   collectUploads,
   collectAnswers,
+  clearHighlight,
+  showHighlight,
+  HIGHLIGHT_ATTRIBUTE,
   type AnswerCandidate,
   type CollectedField,
   type FieldMapping,
@@ -128,6 +131,11 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
         case "collect-answers":
           reads.count += 1;
           return collectAnswers(target);
+        case "highlight":
+          return { found: showHighlight(target, request.ref, { scroll: request.scroll }) };
+        case "clear-highlight":
+          clearHighlight(target);
+          return {};
         default:
           return undefined;
       }
@@ -1351,3 +1359,47 @@ describe("fields assigned by hand and remembered per site", () => {
   });
 });
 
+
+describe("highlighting a review row's control", () => {
+  const page = '<form><label>Referral code <input id="code"></label></form>';
+  const outlined = (document: Document) => document.querySelectorAll(`[${HIGHLIGHT_ATTRIBUTE}]`).length;
+
+  it("outlines the control in its own frame, one at a time, and clears it", async () => {
+    const h = harness(page, undefined, { frames: { 42: "job-application.html" } });
+    await h.send({ type: "save-profile", profile });
+    await h.send({ type: "save-settings", settings });
+    const scan = (await h.send({ type: "scan-page" })) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    const framed = scan.plan.assignments.find((a) => a.ref.startsWith("42@"))!;
+    const frame = h.frames.get(42)!;
+
+    expect(await h.send({ type: "highlight-field", tabId: scan.tabId, ref: framed.ref, scroll: false })).toEqual({ found: true });
+    expect(outlined(frame)).toBe(1);
+    expect(await h.send({ type: "highlight-field", tabId: scan.tabId, ref: "#code", scroll: true })).toEqual({ found: true });
+    expect(outlined(frame)).toBe(0);
+    expect(outlined(h.document)).toBe(1);
+
+    await h.send({ type: "clear-highlight", tabId: scan.tabId });
+    expect(outlined(h.document)).toBe(0);
+  });
+
+  it("sends the page only the ref, without its frame, and finds nothing for a ref that names nothing", async () => {
+    const h = harness(page, undefined, { frames: { 42: "job-application.html" } });
+    const sent: unknown[] = [];
+    const original = h.platform.sendTabMessage;
+    h.platform.sendTabMessage = async (tabId, message, frameId) => {
+      sent.push({ frameId, message });
+      return original(tabId, message, frameId);
+    };
+    expect(await h.send({ type: "highlight-field", tabId: 7, ref: "42@#nothing", scroll: false })).toEqual({ found: false });
+    expect(sent).toEqual([{ frameId: 42, message: { type: "highlight", ref: "#nothing", scroll: false } }]);
+    // Nothing was drawn, so clearing asks no frame.
+    await h.send({ type: "clear-highlight", tabId: 7 });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("finds nothing in a frame that does not answer", async () => {
+    const h = harness(page, undefined, { deadFrames: [9] });
+    expect(await h.send({ type: "highlight-field", tabId: 7, ref: "9@#code", scroll: true })).toEqual({ found: false });
+  });
+});

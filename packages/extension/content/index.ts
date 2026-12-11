@@ -6,7 +6,16 @@
 // The visibility check is the live one: computed style and layout, which
 // core cannot know from markup alone.
 
-import { applyAssignments, collectAnswers, collectFields, collectFormContext, collectUploads, type CollectEnvironment } from "@offline-autofill/core";
+import {
+  applyAssignments,
+  clearHighlight,
+  collectAnswers,
+  collectFields,
+  collectFormContext,
+  collectUploads,
+  showHighlight,
+  type CollectEnvironment,
+} from "@offline-autofill/core";
 import type {
   ApplyFillResponse,
   CollectFieldsResponse,
@@ -14,6 +23,7 @@ import type {
   DescribeFormResponse,
   GetPageUrlResponse,
   CollectAnswersResponse,
+  HighlightResponse,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
 
@@ -73,6 +83,13 @@ if (!world[LOADED_FLAG]) {
         const response: GetPageUrlResponse = { url: location.href };
         return Promise.resolve(response);
       }
+      case "highlight": {
+        const response: HighlightResponse = { found: showHighlight(document, request.ref, { scroll: request.scroll === true }) };
+        return Promise.resolve(response);
+      }
+      case "clear-highlight":
+        clearHighlight(document);
+        return Promise.resolve({});
       case "collect-answers": {
         // Fields and values from one pass: the page cannot change a field between the look and the read.
         const response: CollectAnswersResponse = collectAnswers(document, liveEnvironment);

@@ -1,0 +1,130 @@
+// Shows the user which control a review row fills: one outline drawn over
+// the control, scrolled into view on request. The outline is the
+// extension's own element, outside any form, and carries no value; the
+// control itself is never touched, so highlighting changes nothing a page
+// reads from its form.
+
+import { resolveRef } from "./selector";
+
+/** Marks the outline, so it is found again and never mistaken for the page's. */
+export const HIGHLIGHT_ATTRIBUTE = "data-offline-autofill-highlight";
+
+/** Room between the control and the outline, in CSS pixels. */
+const GAP = 3;
+
+export interface HighlightOptions {
+  /** Bring the control into view. Off for a pointer passing over the review, so the page never moves under it. */
+  scroll?: boolean;
+}
+
+/** What tears down the outline shown in a document: its element and its listeners. */
+const shown = new WeakMap<Document, () => void>();
+
+/**
+ * What a ref's outline goes around: a radio's group (the ref names its
+ * first radio), or, for a control with no box of its own (a file input
+ * hidden behind a styled button), its nearest ancestor that has one.
+ */
+export function highlightTarget(document: Document, ref: string): Element | undefined {
+  const element = resolveRef(document, ref);
+  if (!element) {
+    return undefined;
+  }
+  if (element.tagName === "INPUT" && element.getAttribute("type")?.toLowerCase() === "radio") {
+    const group = element.closest("fieldset, [role=radiogroup]");
+    if (group) {
+      return group;
+    }
+  }
+  for (let node: Element | null = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+    if (hasBox(node)) {
+      return node;
+    }
+  }
+  return element;
+}
+
+function hasBox(element: Element): boolean {
+  if (typeof element.getBoundingClientRect !== "function") {
+    return false;
+  }
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+/** Outlines the control a ref names, replacing any outline already shown; false when the ref names nothing. */
+export function showHighlight(document: Document, ref: string, options: HighlightOptions = {}): boolean {
+  clearHighlight(document);
+  const target = highlightTarget(document, ref);
+  if (!target) {
+    return false;
+  }
+  const overlay = document.createElement("div");
+  overlay.setAttribute(HIGHLIGHT_ATTRIBUTE, "");
+  overlay.setAttribute("aria-hidden", "true");
+  // Inline and !important, so a page's own styles cannot hide or restyle it.
+  // Ink with a light halo reads on light and dark pages alike.
+  const style = [
+    "position: fixed",
+    "pointer-events: none",
+    "z-index: 2147483647",
+    "box-sizing: border-box",
+    "margin: 0",
+    "padding: 0",
+    "border: 2px solid #1f2328",
+    "border-radius: 4px",
+    "box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9), 0 0 0 6px rgba(31, 35, 40, 0.18)",
+    "background: transparent",
+  ];
+  overlay.setAttribute("style", style.map((rule) => `${rule} !important`).join("; "));
+
+  const place = () => {
+    if (typeof target.getBoundingClientRect !== "function") {
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    overlay.style.setProperty("top", `${rect.top - GAP}px`, "important");
+    overlay.style.setProperty("left", `${rect.left - GAP}px`, "important");
+    overlay.style.setProperty("width", `${rect.width + GAP * 2}px`, "important");
+    overlay.style.setProperty("height", `${rect.height + GAP * 2}px`, "important");
+  };
+  place();
+  document.documentElement.append(overlay);
+
+  // Fixed to the viewport, so it follows the control through any scroll
+  // (the page's or an inner container's) and any resize while shown.
+  const view = document.defaultView;
+  let frame: number | undefined;
+  const follow = () => {
+    if (frame !== undefined || !view) {
+      return;
+    }
+    frame = view.requestAnimationFrame(() => {
+      frame = undefined;
+      place();
+    });
+  };
+  view?.addEventListener("scroll", follow, { capture: true, passive: true });
+  view?.addEventListener("resize", follow, { passive: true });
+  shown.set(document, () => {
+    view?.removeEventListener("scroll", follow, { capture: true });
+    view?.removeEventListener("resize", follow);
+    if (frame !== undefined) view?.cancelAnimationFrame(frame);
+    overlay.remove();
+  });
+
+  if (options.scroll && typeof target.scrollIntoView === "function") {
+    const reduced = view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    target.scrollIntoView({ block: "center", inline: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }
+  return true;
+}
+
+/** Removes the outline, if one is shown; also any left by an earlier copy of the script. */
+export function clearHighlight(document: Document): void {
+  shown.get(document)?.();
+  shown.delete(document);
+  for (const stale of document.querySelectorAll(`[${HIGHLIGHT_ATTRIBUTE}]`)) {
+    stale.remove();
+  }
+}

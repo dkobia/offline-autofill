@@ -27,7 +27,8 @@ data you should not hand to a third party in exchange for convenience. Everythin
   the values and attaches the files itself. Nothing you stored is ever in a prompt.
 - **Works without a model.** Well-annotated forms are handled by deterministic rules alone. The model only shortens the
   "not recognized" list.
-- **Review before fill.** Every value is listed before it is written; untick anything you don't want.
+- **Review before fill.** Every value is listed before it is written; untick anything you don't want, change a value
+  for this form only, or pick another address or job. Point at a row to see its field outlined on the page.
 - **Learns each site.** Pick a profile item for any field it did not recognize, right in the review. It remembers that
   choice, and the model's answers you filled, for that site, so the next visit needs neither you nor the model.
   It keeps the site's name and the field's description, never a value. Settings lists the sites and forgets them.

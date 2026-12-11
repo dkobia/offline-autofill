@@ -99,8 +99,11 @@ export function readAnswersErrorText(response: Extract<ReadAnswersResponse, { ok
  * succeeded, as the user sees them (an option's label, not its value, since
  * that is what is read back). Nothing was filled until Fill was clicked,
  * an unticked row was never written, and a failed write left the user's
- * own value in place; none of those may hide what the user typed.
+ * own value in place; none of those may hide what the user typed. A value
+ * the user edited in review is what was written, so `written` names it.
  */
-export function plannedValues(plan: FillPlan, filled: ReadonlySet<string>): PlannedValue[] {
-  return plan.assignments.filter((assignment) => filled.has(assignment.ref)).map((assignment) => ({ ref: assignment.ref, value: assignment.display }));
+export function plannedValues(plan: FillPlan, filled: ReadonlySet<string>, written: ReadonlyMap<string, string> = new Map()): PlannedValue[] {
+  return plan.assignments
+    .filter((assignment) => filled.has(assignment.ref))
+    .map((assignment) => ({ ref: assignment.ref, value: written.get(assignment.ref) ?? assignment.display }));
 }

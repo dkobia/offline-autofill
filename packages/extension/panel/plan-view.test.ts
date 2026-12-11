@@ -10,7 +10,9 @@ import {
   nothingFitsText,
   parseChoiceValue,
   planRows,
+  rowTag,
   scanSummary,
+  shownValue,
   skipText,
   withAssigned,
 } from "./plan-view";
@@ -18,8 +20,21 @@ import {
 const plan: FillPlan = {
   assignments: [
     { ref: "#a", key: "identity.firstName", entry: 0, value: "Ada", display: "Ada", source: "heuristic", confidence: 0.95, label: "First name" },
-    { ref: "#b", key: "address.region", entry: 0, value: "CA", display: "California", source: "heuristic", confidence: 0.7 },
-    { ref: "#c", key: "employment.description", entry: 0, value: "x", display: "x", source: "model", confidence: 0.6, label: "Duties" },
+    {
+      ref: "#b",
+      key: "address.region",
+      entry: 0,
+      value: "CA",
+      display: "California",
+      source: "heuristic",
+      confidence: 0.7,
+      editor: { kind: "choice", options: [{ value: "CA", label: "California" }, { value: "NY", label: "New York" }] },
+      entries: [
+        { entry: 0, label: "Address 1", value: "CA", display: "California" },
+        { entry: 1, label: "Address 2", value: "NY", display: "New York" },
+      ],
+    },
+    { ref: "#c", key: "employment.description", entry: 0, value: "x", display: "x", source: "model", confidence: 0.6, label: "Duties", editor: { kind: "multiline" } },
   ],
   attachments: [
     {
@@ -42,9 +57,24 @@ const plan: FillPlan = {
 describe("planRows", () => {
   it("shows labels, display values, and a tag for weak or model mappings, then the attachments with their choices", () => {
     expect(planRows(plan)).toEqual([
-      { ref: "#a", label: "First name", value: "Ada", source: "heuristic", tag: "" },
-      { ref: "#b", label: "address.region", value: "California", source: "heuristic", tag: "guess" },
-      { ref: "#c", label: "Duties", value: "x", source: "model", tag: "model" },
+      { ref: "#a", label: "First name", value: "Ada", source: "heuristic", tag: "", edit: { value: "Ada", editor: { kind: "text", type: "text" }, entry: 0, entries: [] } },
+      {
+        ref: "#b",
+        label: "address.region",
+        value: "California",
+        source: "heuristic",
+        tag: "guess",
+        edit: {
+          value: "CA",
+          editor: { kind: "choice", options: [{ value: "CA", label: "California" }, { value: "NY", label: "New York" }] },
+          entry: 0,
+          entries: [
+            { entry: 0, label: "Address 1 · California", value: "CA" },
+            { entry: 1, label: "Address 2 · New York", value: "NY" },
+          ],
+        },
+      },
+      { ref: "#c", label: "Duties", value: "x", source: "model", tag: "model", edit: { value: "x", editor: { kind: "multiline" }, entry: 0, entries: [] } },
       {
         ref: "#cv",
         label: "Resume/CV",
@@ -60,6 +90,16 @@ describe("planRows", () => {
         },
       },
     ]);
+  });
+
+  it("tags an edited row and reads a written value as the user sees it", () => {
+    expect(rowTag("model", true)).toBe("edited");
+    expect(rowTag("model", false)).toBe("model");
+    const editor = { kind: "choice" as const, options: [{ value: "CA", label: "California" }] };
+    expect(shownValue(editor, "CA")).toBe("California");
+    expect(shownValue(editor, "TX")).toBe("TX");
+    expect(shownValue({ kind: "text", type: "text" }, "Ada")).toBe("Ada");
+    expect(shownValue(undefined, "Ada")).toBe("Ada");
   });
 
   it("names skips for uploads", () => {

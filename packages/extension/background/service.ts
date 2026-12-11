@@ -82,6 +82,7 @@ import type {
   FillResponse,
   GetProfileResponse,
   GetSettingsResponse,
+  HighlightResponse,
   ListDocumentsResponse,
   NewDocument,
   ProbeEngineResponse,
@@ -214,6 +215,10 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         return saveAnswers(Array.isArray(request.chosen) ? request.chosen : []);
       case "assign-field":
         return assignField(request.tabId, request.ref, request.key, request.entry);
+      case "highlight-field":
+        return highlightField(request.tabId, request.ref, request.scroll === true);
+      case "clear-highlight":
+        return clearPageHighlight(request.tabId).then(() => ({}));
       case "list-site-mappings":
         return loadSiteMappings().then((store): SiteMappingsResponse => ({ sites: siteList(store) }));
       case "clear-site-mappings": {
@@ -490,6 +495,44 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   }
 
   /** Sends to one frame's content script, injecting it first when the frame predates the extension load. */
+  /** The frame of each tab whose page shows an outline, so it is cleared where it was drawn. */
+  const highlighted = new Map<number, number>();
+
+  /**
+   * Outlines a review row's control in its frame. An outline in another
+   * frame of the tab is cleared first, so the page shows one at a time.
+   */
+  async function highlightField(tabId: number, ref: string, scroll: boolean): Promise<HighlightResponse> {
+    if (typeof ref !== "string" || !Number.isInteger(tabId)) {
+      return { found: false };
+    }
+    const { frameId, ref: local } = splitRef(ref);
+    const previous = highlighted.get(tabId);
+    if (previous !== undefined && previous !== frameId) {
+      await clearPageHighlight(tabId);
+    }
+    const answer = await askFrame<HighlightResponse>(tabId, frameId, { type: "highlight", ref: local, scroll });
+    if (answer?.found !== true) {
+      return { found: false };
+    }
+    highlighted.set(tabId, frameId);
+    return { found: true };
+  }
+
+  /** Clears the tab's outline; a frame without the script has none to clear, so nothing is injected. */
+  async function clearPageHighlight(tabId: number): Promise<void> {
+    const frameId = highlighted.get(tabId);
+    highlighted.delete(tabId);
+    if (frameId === undefined) {
+      return;
+    }
+    try {
+      await platform.sendTabMessage(tabId, { type: "clear-highlight" }, frameId);
+    } catch {
+      // The frame is gone or never loaded the script: nothing is drawn there.
+    }
+  }
+
   async function askFrame<T>(tabId: number, frameId: number, request: ContentRequest): Promise<T | undefined> {
     try {
       return (await platform.sendTabMessage(tabId, request, frameId)) as T;

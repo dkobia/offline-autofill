@@ -81,4 +81,11 @@ describe("plannedValues", () => {
     // An unticked row or a failed write is not in the filled set, so the user's own value in that field is offered.
     expect(plannedValues(plan, new Set(["#city"]))).toEqual([{ ref: "#city", value: "London" }]);
   });
+
+  it("names what the fill wrote when the user edited the value in review", () => {
+    expect(plannedValues(plan, new Set(["#first", "#city"]), new Map([["#first", "Augusta Ada"]]))).toEqual([
+      { ref: "#first", value: "Augusta Ada" },
+      { ref: "#city", value: "London" },
+    ]);
+  });
 });

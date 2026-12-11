@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadFixture } from "../fixtures.test-util";
+import { loadFixture, parseDocument } from "../fixtures.test-util";
 import type { StoredDocument } from "../documents/store";
 import { collectFields } from "../forms/collect";
 import { collectUploads } from "../forms/uploads";
@@ -201,5 +201,68 @@ describe("planFill with saved answers", () => {
     const bare = [{ ref: "#bare", tag: "input" as const, type: "text", visible: true, editable: true, hasValue: false }];
     const plan = planFill(bare, [{ ref: "#bare", key: "answer.a2", entry: 0, source: "model", confidence: 0.6 }], withAnswers);
     expect(plan.assignments[0]!.label).toBe("Highest degree");
+  });
+});
+
+describe("planFill for review", () => {
+  const fields = collectFields(
+    parseDocument(`<form>
+      <label>Employer <input id="employer"></label>
+      <label>Company <select id="company"><option value="">Choose</option><option value="ae">Analytical Engine Co</option><option value="bb">Babbage &amp; Co</option></select></label>
+      <label>Last company <select id="last"><option value="bb">Babbage &amp; Co</option></select></label>
+      <label>Street <textarea id="street"></textarea></label>
+      <label>Born <input id="born" type="date"></label>
+      <label>Studied from <input id="from" type="month"></label>
+      <label>Shoe <input id="shoe" type="week"></label>
+    </form>`),
+  );
+  const plan = planFill(
+    fields,
+    [
+      { ref: "#employer", key: "employment.employer", entry: 0, source: "heuristic", confidence: 0.9 },
+      { ref: "#company", key: "employment.employer", entry: 0, source: "heuristic", confidence: 0.9 },
+      { ref: "#last", key: "employment.employer", entry: 1, source: "heuristic", confidence: 0.9 },
+      { ref: "#street", key: "address.line1", entry: 0, source: "heuristic", confidence: 0.9 },
+      { ref: "#born", key: "identity.dateOfBirth", entry: 0, source: "heuristic", confidence: 0.9 },
+      { ref: "#from", key: "education.startDate", entry: 0, source: "heuristic", confidence: 0.9 },
+      { ref: "#shoe", key: "identity.firstName", entry: 0, source: "user", confidence: 1 },
+    ],
+    profile,
+  );
+  const byRef = new Map(plan.assignments.map((a) => [a.ref, a]));
+
+  it("says how each value may be edited", () => {
+    expect(byRef.get("#employer")!.editor).toEqual({ kind: "text", type: "text" });
+    expect(byRef.get("#company")!.editor).toEqual({
+      kind: "choice",
+      options: [
+        { value: "ae", label: "Analytical Engine Co" },
+        { value: "bb", label: "Babbage & Co" },
+      ],
+    });
+    expect(byRef.get("#street")!.editor).toEqual({ kind: "multiline" });
+    expect(byRef.get("#born")!.editor).toEqual({ kind: "text", type: "date" });
+    expect(byRef.get("#from")!.editor).toEqual({ kind: "text", type: "month" });
+    expect(byRef.get("#shoe")!.editor).toEqual({ kind: "text", type: "text" });
+  });
+
+  it("offers the other entries of a repeating section that fill the field, shaped for it", () => {
+    expect(byRef.get("#employer")!.entries).toEqual([
+      { entry: 0, label: "Employment 1", value: "Analytical Engine Co", display: "Analytical Engine Co" },
+      { entry: 1, label: "Employment 2", value: "Babbage & Co", display: "Babbage & Co" },
+    ]);
+    expect(byRef.get("#company")!.entries).toEqual([
+      { entry: 0, label: "Employment 1", value: "ae", display: "Analytical Engine Co" },
+      { entry: 1, label: "Employment 2", value: "bb", display: "Babbage & Co" },
+    ]);
+  });
+
+  it("offers no entries when only one fills the field, or the section does not repeat", () => {
+    expect(byRef.get("#last")).toMatchObject({ value: "bb" });
+    expect(byRef.get("#last")!.entries).toBeUndefined();
+    expect(byRef.get("#from")).toMatchObject({ value: "1828-01" });
+    expect(byRef.get("#from")!.entries).toBeUndefined();
+    expect(byRef.get("#born")!.entries).toBeUndefined();
+    expect(byRef.get("#street")!.entries).toBeUndefined();
   });
 });

@@ -2,7 +2,7 @@
 // out. No DOM, so the copy for every scan outcome is unit tested.
 
 import type { FillOutcome, FillPlan } from "@offline-autofill/core";
-import type { Assignment, Attachment, AttachmentChoice, MappingSource, SkipReason } from "@offline-autofill/core";
+import type { Assignment, Attachment, AttachmentChoice, EntryChoice, MappingSource, SkipReason, ValueEditor } from "@offline-autofill/core";
 import type { AssignChoice, AssignFieldResponse, EngineErrorCode, ScanResponse } from "@offline-autofill/shared";
 
 /** One stored document the user may attach to an upload row. */
@@ -20,6 +20,33 @@ export interface PlanRow {
   tag: string;
   /** Present for an upload: the planned document and every alternative the field accepts (the planned one first). */
   file?: { documentId: string; choices: FileChoice[] };
+  /** Present for a value: what the control will receive, how it may be edited, and the other entries that fill it. */
+  edit?: { value: string; editor: ValueEditor; entry: number; entries: EntryOption[] };
+}
+
+/** One entry of a repeating section the user may fill a field from instead. */
+export interface EntryOption {
+  entry: number;
+  /** "Employment 2 · Babbage & Co": the entry, then what it fills. */
+  label: string;
+  value: string;
+}
+
+/** The tag a row shows: "edited" once the user changed its value, its source otherwise. */
+export function rowTag(tag: string, edited: boolean): string {
+  return edited ? "edited" : tag;
+}
+
+/** What a written value reads as: a dropdown's option label, else the value itself. */
+export function shownValue(editor: ValueEditor | undefined, value: string): string {
+  if (editor?.kind === "choice") {
+    return editor.options.find((option) => option.value === value)?.label || value;
+  }
+  return value;
+}
+
+function entryOption(choice: EntryChoice): EntryOption {
+  return { entry: choice.entry, label: `${choice.label} · ${choice.display}`, value: choice.value };
 }
 
 /** Assignments first, in the form's order, then the attachments (uploads sit at the end of most forms anyway). */
@@ -31,6 +58,12 @@ export function planRows(plan: FillPlan): PlanRow[] {
       value: assignment.display,
       source: assignment.source,
       tag: tagFor(assignment),
+      edit: {
+        value: assignment.value,
+        editor: assignment.editor ?? { kind: "text", type: "text" },
+        entry: assignment.entry,
+        entries: (assignment.entries ?? []).map(entryOption),
+      },
     }),
   );
   const files = plan.attachments.map(

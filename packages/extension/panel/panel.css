@@ -669,6 +669,88 @@ select.plan-file {
   line-height: 1.3;
 }
 
+/* A review value the user may change for this fill: it reads as the value
+   until hovered or focused, then shows the hairline of a field. */
+.plan-row .plan-edit {
+  font: 400 11.5px/1.4 var(--font-mono);
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 5px;
+  margin: -3px 0;
+  width: 100%;
+  min-width: 0;
+  cursor: text;
+}
+
+.plan-row .plan-edit:hover,
+.plan-row .plan-edit:focus {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.plan-row select.plan-edit {
+  cursor: pointer;
+  padding-right: 20px;
+}
+
+.plan-row.edited .plan-tag {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* A row with a second line: the entry picker, or a several-line value. The
+   checkbox spans the lines; the label keeps the first. */
+.plan-row:has(.plan-entry),
+.plan-row:has(.plan-edit-multiline) {
+  row-gap: 6px;
+}
+
+.plan-row:has(.plan-entry) input[type="checkbox"],
+.plan-row:has(.plan-edit-multiline) input[type="checkbox"] {
+  grid-row: 1 / span 2;
+}
+
+.plan-row:has(.plan-entry):has(.plan-edit-multiline) input[type="checkbox"] {
+  grid-row: 1 / span 3;
+}
+
+.plan-row:has(.plan-edit-multiline) .plan-label {
+  grid-column: 2 / 4;
+}
+
+.plan-row:has(.plan-edit-multiline) .plan-tag {
+  grid-column: 4;
+  grid-row: 1;
+}
+
+select.plan-entry {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 22px 3px 6px;
+  border-radius: 4px;
+  font: 400 11px/1.3 var(--font-mono);
+  color: var(--muted);
+}
+
+.plan-row textarea.plan-edit-multiline {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  margin: 0;
+  min-height: 0;
+  white-space: pre-wrap;
+  overflow: auto;
+  resize: vertical;
+  border-color: var(--line);
+}
+
+.plan-row:has(.plan-entry) textarea.plan-edit-multiline {
+  grid-row: 3;
+}
+
 .plan-row.filled .plan-value {
   color: var(--ok);
 }
