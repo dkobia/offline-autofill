@@ -106,6 +106,8 @@ An unreachable model is a warning, never a blocker: filling works with the built
 ### Review rows
 
 - A row is a checkbox, the field's label, the value, and a tag; the whole row toggles the checkbox.
+- A hovered row takes `--bg`, not `--surface-2`: a row carries muted text, which measures 4.46:1 on `--surface-2` in the light palette and 4.81:1 on `--bg`.
+- Each tag's box hugs its own word at the end of the tag column, never stretched to the widest tag beside it.
 - The value is mono and quiet: an editor shows no border until it is hovered or focused, so the list reads as values, not as a form.
 - The tag says what to check: "model" for the model's mapping, "you" for one the user assigned, "guess" for a weak rule, or "edited" (in ink) once the user changed the value; a confident rule's unedited row has none.
 - A second line holds an entry picker (another address or job) or a several-line value; the checkbox spans the lines and the label keeps the first.
@@ -119,9 +121,18 @@ An unreachable model is a warning, never a blocker: filling works with the built
 - The export form is a card of two switches, "Include documents" (off) and "Protect with a passphrase" (on while encryption is on), with the passphrase twice beneath the second while it is on.
   Unprotected, a line in the warning color says who can read the file; its own Export is a quiet button, since the editor's Save profile is the view's primary action.
 - A protected backup asks for its passphrase in a card of the same shape; a wrong one is told beside the field, as the vault's are.
-- The import review stands in for the editor and its footer, in the Save answers style: a card of review rows, ticked, grouped under each section's micro-label, each tagged "add" or "change".
-  A change shows the stored value struck and quiet before the imported one; "Import n items" is the review's one primary action, with Cancel beside it.
+- The import review stands in for the editor and its footer, in the Save answers style: a card of review rows, ticked, grouped under each section's micro-label, each tagged "add", "change", or "fill in".
+  A change shows the stored value struck and quiet on its own line above the imported one; each line is cut short on its own, and its title holds the whole.
+  A fill-in is named by the stored entry it completes, lists only the fields it adds, each with its label, and notes beneath, in quiet prose that wraps, the fields it leaves as saved.
+  "Import n items" is the review's one primary action, with Cancel beside it.
+- Escape closes the export card and the passphrase card as their Cancel does, and focus returns to the button that opened them.
 - One status line under the buttons tells what happened, quiet while it works, then in the ok or down color, and takes focus after an import and on an error; after an export, focus returns to Export.
+
+### Profile saved elsewhere
+
+- A profile changed in another window reloads a clean editor at once; a dirty one keeps its edits, and the footer's status line says quietly that the profile changed elsewhere and that saving keeps both.
+- A save that meets a conflict (a repeating section or an answer changed on both sides) writes nothing: the status line, in the down color and taking focus, names the parts and says what each way out does, and takes the footer's full width above the buttons.
+  "Load saved profile", a quiet button beside Save profile, shows only then.
 
 ### The outline on the page
 

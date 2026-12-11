@@ -10,6 +10,7 @@ import {
   buildSummaryPrompt,
   isEnvelope,
   isVaultRecord,
+  normalizeProfile,
   collectFields,
   collectFormContext,
   collectUploads,
@@ -21,6 +22,7 @@ import {
   type CollectedField,
   type FieldMapping,
   type FormSummary,
+  type Profile,
   type StoredDocument,
   type SummaryInput,
   type UploadField,
@@ -39,6 +41,7 @@ import type {
   ReadAnswersResponse,
   ReadImportResponse,
   SaveAnswersResponse,
+  SaveProfileResponse,
   AssignFieldResponse,
   ScanResponse,
   Settings,
@@ -1060,6 +1063,32 @@ describe("backup and import", () => {
     expectNoModel(h);
   });
 
+  it("fills in the same job, school, and address from a resume rather than adding them twice", async () => {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-profile", profile: JSON.parse(transferFixture("backup.json")).profile });
+    const resume = await proposal(h, { text: transferFixture("resume.json"), fileName: "resume.json" });
+    expect(resume.items.filter((item) => item.kind === "fill").map((item) => item.id)).toEqual(["fill:address:0", "fill:education:0", "fill:employment:0"]);
+    const applied = (await h.send({ type: "apply-import", chosen: resume.items })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true });
+    const { profile: stored } = (await h.send({ type: "get-profile" })) as GetProfileResponse;
+    expect(stored.address).toHaveLength(1);
+    expect(stored.education).toHaveLength(1);
+    expect(stored.employment.map((job) => job.employer)).toEqual(["Halden Cartography", "Brightwater Analytics", "Corner Bookshop"]);
+    // Filled in, never overwritten: the stored description stands.
+    expect(stored.employment[0]).toMatchObject({ location: "London", description: "Owns the map data pipeline." });
+    expectNoModel(h);
+  });
+
+  it("tells an empty file from one the profile already holds, and lists over-long values left out", async () => {
+    const h = await stocked();
+    const before = new Map(h.storage);
+    expect(await proposal(h, { text: "BEGIN:VCARD\r\nVERSION:3.0\r\nEND:VCARD\r\n", fileName: "empty.vcf" })).toMatchObject({ items: [], empty: true, tooLong: [] });
+    const long = await proposal(h, { text: `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nNOTE:x\r\nURL:https://example.com/${"x".repeat(1_000)}\r\nEND:VCARD\r\n`, fileName: "long.vcf" });
+    expect(long).toMatchObject({ empty: false, tooLong: ["Website"] });
+    expect(long.items.some((item) => item.kind === "field" && item.key === "contact.website")).toBe(false);
+    expect(h.storage).toEqual(before);
+  });
+
   it("answers what it cannot read with a code, and writes nothing", async () => {
     const h = await stocked();
     const before = new Map(h.storage);
@@ -1211,6 +1240,66 @@ describe("backup and import", () => {
     expect(plain.text).toContain("rowan-ashby-resume.pdf");
     const sealed = await exported(h, { includeDocuments: true, passphrase: EXPORT_PASSPHRASE });
     expect(sealed.text).not.toContain("rowan-ashby-resume.pdf");
+  });
+});
+
+describe("profile saves from more than one panel", () => {
+  /** What a panel holds: the profile as it loaded it (its base), which its editor then changes. */
+  async function opened(h: Harness): Promise<Profile> {
+    return ((await h.send({ type: "get-profile" })) as GetProfileResponse).profile;
+  }
+
+  it("keeps an import made in another panel when a panel opened before it saves a change of its own", async () => {
+    const h = harness("contact-form.html");
+    // The phone is the file's own, so the import leaves it to the panel that changes it.
+    await h.send({ type: "save-profile", profile: { ...profile, contact: { email: "ada@example.com", phone: "+44 20 7946 0321" } } });
+    // Panel 2 opens the profile, clean.
+    const base = await opened(h);
+    // Panel 1 imports a JSON Resume, every item ticked.
+    const read = (await h.send({ type: "read-import", text: transferFixture("resume.json"), fileName: "resume.json" })) as Extract<ReadImportResponse, { ok: true }>;
+    expect(read.items.length).toBeGreaterThan(5);
+    expect(read.items.some((item) => item.id === "field:contact.phone")).toBe(false);
+    const applied = (await h.send({ type: "apply-import", chosen: read.items })) as ApplyImportResponse;
+    expect(applied.ok).toBe(true);
+    const afterImport = await opened(h);
+    // Panel 2 changes the phone and saves what it holds.
+    const edited = { ...base, contact: { ...base.contact, phone: "+44 20 7946 0999" } };
+    const saved = (await h.send({ type: "save-profile", profile: edited, base })) as SaveProfileResponse;
+    expect("conflict" in saved).toBe(false);
+    const stored = await opened(h);
+    expect(stored.contact.phone).toBe("+44 20 7946 0999");
+    expect(stored).toEqual({ ...afterImport, contact: { ...afterImport.contact, phone: "+44 20 7946 0999" } });
+    expect(saved.profile).toEqual(stored);
+  });
+
+  it("keeps both when two panels save different fields from the same start", async () => {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-profile", profile });
+    const base = await opened(h);
+    await h.send({ type: "save-profile", profile: { ...base, contact: { ...base.contact, website: "https://ada.example" } }, base });
+    await h.send({ type: "save-profile", profile: { ...base, identity: { ...base.identity, middleName: "King" } }, base });
+    const stored = await opened(h);
+    expect(stored.contact.website).toBe("https://ada.example");
+    expect(stored.identity.middleName).toBe("King");
+  });
+
+  it("refuses a save whose changed part was changed elsewhere too, writing nothing and answering the stored profile", async () => {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-profile", profile: { ...profile, employment: [{ employer: "Analytical Engines" }] } });
+    const base = await opened(h);
+    const theirs = { ...base, employment: [...base.employment, { employer: "Difference Works" }] };
+    await h.send({ type: "save-profile", profile: theirs, base });
+    const answer = (await h.send({ type: "save-profile", profile: { ...base, employment: [{ employer: "Analytical Engines", title: "Analyst" }] }, base })) as SaveProfileResponse;
+    expect(answer).toEqual({ conflict: true, profile: normalizeProfile(theirs), parts: ["employment"] });
+    expect((await opened(h)).employment).toEqual(theirs.employment);
+  });
+
+  it("answers locked before reading anything", async () => {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-profile", profile });
+    await h.send({ type: "vault-enable", passphrase: "correct horse" });
+    await h.send({ type: "vault-lock" });
+    expect(await h.send({ type: "save-profile", profile, base: profile })).toEqual({ locked: true });
   });
 });
 

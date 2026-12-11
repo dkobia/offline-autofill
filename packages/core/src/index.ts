@@ -59,6 +59,7 @@ export {
   type AnswerKey,
   type FillKey,
 } from "./profile/answers";
+export { mergeProfileEdits, sameProfile, type EditMerge, type ProfilePart } from "./profile/edits";
 
 export {
   DOCUMENT_KINDS,
@@ -254,10 +255,12 @@ export {
   type RefusedDocument,
 } from "./transfer/backup";
 export { fromJsonResume, isJsonResume } from "./transfer/json-resume";
+export { MAX_IMPORTED_PROSE, MAX_IMPORTED_TEXT, capImported } from "./transfer/limits";
 export { fromVCard, isVCard } from "./transfer/vcard";
 export { detectImport, readImport, type DetectedImport, type ImportedData, type ImportSource } from "./transfer/detect";
 export {
   proposeImport,
+  entryIdentity,
   applyImport,
   sameDocument,
   importItemSection,

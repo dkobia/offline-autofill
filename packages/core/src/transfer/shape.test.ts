@@ -49,6 +49,13 @@ describe("countryName and textOf", () => {
     expect(countryName("United Kingdom")).toBe("United Kingdom");
   });
 
+  it("drops a code that names no country, rather than storing Unknown Region or two letters", () => {
+    expect(countryName("ZZ")).toBeUndefined();
+    expect(countryName("zz")).toBeUndefined();
+    expect(countryName("QQ")).toBeUndefined();
+    expect(countryName("  ")).toBeUndefined();
+  });
+
   it("reads strings and finite numbers, nothing else", () => {
     expect(textOf("  x ")).toBe("x");
     expect(textOf(3.7)).toBe("3.7");

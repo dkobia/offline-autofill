@@ -3,10 +3,11 @@
 // told apart by content, never by the name alone. Every way it can fail is
 // an ImportError with a code the panel places and a sentence it shows.
 
-import type { Profile } from "../profile/schema";
+import { isProfileEmpty, type Profile } from "../profile/schema";
 import type { IterationRange } from "../vault/crypto";
 import { ImportError, MAX_BACKUP_BYTES, utf8ByteLength, isBackupFile, isProtectedBackup, openBackup, type BackupDocument, type RefusedDocument } from "./backup";
 import { fromJsonResume, isJsonResume } from "./json-resume";
+import { capImported } from "./limits";
 import { fromVCard, isVCard } from "./vcard";
 
 export type ImportSource = "backup" | "json-resume" | "vcard";
@@ -19,6 +20,10 @@ export interface ImportedData {
   documents: BackupDocument[];
   /** A backup's documents left out, and why. */
   refused: RefusedDocument[];
+  /** Values left out for their length (`capImported`), by label. */
+  tooLong: string[];
+  /** Whether the file held nothing the profile keeps: no value, no document, nothing refused. */
+  empty: boolean;
 }
 
 /** A file as recognized, before anything is opened. */
@@ -56,7 +61,17 @@ export function detectImport(text: string, fileName: string): DetectedImport {
 
 /** Reads a file into what it holds; a protected backup needs its passphrase. Throws ImportError. */
 export async function readImport(text: string, fileName: string, passphrase?: string, iterations?: IterationRange): Promise<ImportedData> {
-  const detected = detectImport(text, fileName);
+  const read = await readSource(detectImport(text, fileName), passphrase, iterations);
+  const { profile, tooLong } = capImported(read.profile);
+  const empty = isProfileEmpty(profile) && tooLong.length === 0 && read.documents.length === 0 && read.refused.length === 0;
+  return { ...read, profile, tooLong, empty };
+}
+
+async function readSource(
+  detected: DetectedImport,
+  passphrase: string | undefined,
+  iterations: IterationRange | undefined,
+): Promise<Pick<ImportedData, "source" | "profile" | "documents" | "refused">> {
   switch (detected.source) {
     case "backup": {
       const opened = await openBackup(detected.file, passphrase, iterations);

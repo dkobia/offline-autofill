@@ -95,8 +95,10 @@ export function fromJsonResume(value: unknown): Profile {
     set(entry, "city", textOf(location.city));
     set(entry, "region", textOf(location.region));
     set(entry, "postalCode", textOf(location.postalCode));
-    const country = textOf(location.countryCode) ?? textOf(location.country);
-    set(entry, "country", country ? countryName(country) : undefined);
+    // A code that names no country is dropped (the written name, if any, stands in); an address left with nothing is dropped by normalizeProfile.
+    const code = textOf(location.countryCode);
+    const written = textOf(location.country);
+    set(entry, "country", (code ? countryName(code) : undefined) ?? (written ? countryName(written) : undefined));
     address.push(entry);
   }
 

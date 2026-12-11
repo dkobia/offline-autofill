@@ -110,6 +110,7 @@ Under **Profile**, **Export** saves your profile to a file, and **Import** reads
 - Import reads a backup, a [JSON Resume](https://jsonresume.org) (`.json`), or a vCard (`.vcf`).
   It shows what it would add or change first, and saves only what you tick.
   Entries you already have are skipped, and nothing you have is overwritten unless you tick the change.
+  If the file has more about a job, school, or address you already have, import only fills in what is missing.
 - Import never sends the file anywhere, and the model never sees it.
 
 ## Backends

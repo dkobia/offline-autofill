@@ -41,7 +41,9 @@
     - Per-site memory (`mapping/remembered.ts`) stores the frame's hostname, the field's signature, and the key: never a value, a ref, a path, a query, or a full URL.
       The rules' own mappings are never remembered, so a fix to the rules takes effect.
     - Nothing in the background holds a page URL; `webNavigation` is used only to list the frames of the tab being scanned or filled, and the platform drops their URLs.
-    - Profile writes happen under the profile lock; documents are stored as a metadata index under `documents` and bytes under `document:<id>`, capped at 10 MB each.
+    - Profile writes happen under the profile lock, and a save from the editor carries its `base`: only the editor's changes are laid onto the stored profile (`mergeProfileEdits`), and a repeating section or answer changed on both sides is refused as a conflict that writes nothing, so a save never drops a write made in another panel.
+      Every open panel watches the profile and the documents index; a clean editor reloads, a dirty one keeps its edits and says so.
+    - Documents are stored as a metadata index under `documents` and bytes under `document:<id>`, capped at 10 MB each.
 
 4. **Backup and import**
     - Export and import are protected requests that go through the Vault and answer `{ locked: true }` while locked; the panel drops a review, a picked file, and any passphrase typed on a lock or an erase, and never paints an answer sent before one.
@@ -52,6 +54,8 @@
     - `read-import` only proposes and holds nothing; `apply-import` writes only the ticked items, re-checked under the profile lock against what was shown, so an entry is added and never overwrites, and a field changes only if it still holds the value the review showed.
       Documents are stored through the intent and orphan protocol under the document lock, deduplicated by name, size, and bytes.
       Once the profile is written, the answer is `ok` with the merged profile, whatever happens to the documents after it.
+    - An entry that is the same job, school, or address as a stored one (`entryIdentity`) is proposed as a "fill in" that adds only the fields the stored entry lacks; it never adds the entry twice and never overwrites a value it holds.
+    - Imported values over the caps in `transfer/limits.ts` are left out whole and listed under "Left out"; an empty file says it holds nothing, not that the profile already holds it.
     - The parsers (`transfer/`) are hand-written and rules-only, read only the profile's vocabulary, and shape dates as the profile stores them; nothing imported reaches a prompt.
     - Export and import are refused while the profile editor holds unsaved changes.
     - Samples in `fixtures/transfer/` are authored, never a real person's file.
@@ -116,7 +120,7 @@
     - `packages/core` is pure logic: standard DOM types are fine; `chrome.*`, `browser.*`, and network calls never.
     - Browser-specific code lives only in `packages/extension/platform/`, behind the `Platform` interface, including the Prompt API (`Platform.builtInModel`; Firefox has none).
     - `packages/extension/content/` stays thin, and `packages/shared/` holds protocol types only.
-    - Panel logic that decides what to show lives in pure, unit-tested modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`, `transfer-view.ts`); `main.ts` only renders and wires.
+    - Panel logic that decides what to show lives in pure, unit-tested modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`, `transfer-view.ts`, `profile-sync.ts`); `main.ts` only renders and wires.
       `panel-state.ts` allows one operation at a time and no answer read or save, export, or import while the profile editor has unsaved changes.
     - The background's per-tab scan state is in memory only; a worker restart asks for a new scan rather than acting on stale refs.
     - Manifest changes go in `manifests/base.json` unless they are genuinely browser-specific.

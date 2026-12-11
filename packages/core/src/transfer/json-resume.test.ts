@@ -57,6 +57,13 @@ describe("JSON Resume", () => {
     expect(JSON.stringify(profile)).not.toContain("social.example");
   });
 
+  it("drops a country code that names no country, and an address it leaves empty", () => {
+    expect(fromJsonResume({ basics: { name: "Rowan Ashby", location: { countryCode: "ZZ" } } }).address).toEqual([]);
+    expect(fromJsonResume({ basics: { location: { city: "London", countryCode: "QQ" } } }).address).toEqual([{ city: "London" }]);
+    // A written name stands in for a code that names nothing.
+    expect(fromJsonResume({ basics: { location: { city: "London", countryCode: "ZZ", country: "United Kingdom" } } }).address).toEqual([{ city: "London", country: "United Kingdom" }]);
+  });
+
   it("gives an empty profile for a resume with nothing the profile keeps, and survives wrong shapes", () => {
     expect(fromJsonResume({ basics: {} })).toEqual(emptyProfile());
     expect(fromJsonResume({ basics: "x", work: "y", education: [null, 3, { institution: 4 }] })).toMatchObject({ education: [{ institution: "4" }] });

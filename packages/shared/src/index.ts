@@ -16,6 +16,7 @@ import type {
   ImportOutcome,
   ImportSource,
   Profile,
+  ProfilePart,
   ReadValue,
   RefusedDocument,
   SaveOutcome,
@@ -41,6 +42,7 @@ export type {
   ImportOutcome,
   ImportSource,
   Profile,
+  ProfilePart,
   ReadValue,
   RefusedDocument,
   SavedAnswer,
@@ -133,7 +135,13 @@ export type BackgroundRequest =
   | { type: "save-settings"; settings: Settings }
   | { type: "probe-engine"; settings: Settings }
   | { type: "get-profile" }
-  | { type: "save-profile"; profile: Profile }
+  /**
+   * `base` is the profile the editor started from (as last loaded or
+   * saved): only what changed from it is laid onto the stored profile, so a
+   * change made elsewhere meanwhile is kept. Without it the profile is
+   * written whole.
+   */
+  | { type: "save-profile"; profile: Profile; base?: Profile }
   | { type: "list-documents" }
   | { type: "add-document"; document: NewDocument }
   | { type: "update-document"; id: string; kind: DocumentKind; description: string }
@@ -232,7 +240,8 @@ export type ExportProfileResponse =
  * The background keeps none of it: the panel sends the ticked items back.
  */
 export type ReadImportResponse =
-  | { ok: true; source: ImportSource; items: ImportItem[]; refused: RefusedDocument[] }
+  /** `tooLong` labels the values left out for their length; `empty` says the file held nothing the profile keeps. */
+  | { ok: true; source: ImportSource; items: ImportItem[]; refused: RefusedDocument[]; tooLong: string[]; empty: boolean }
   | { ok: false; error: ImportErrorCode; message: string };
 
 /**
@@ -271,6 +280,13 @@ export interface ProbeEngineResponse {
 export interface GetProfileResponse {
   profile: Profile;
 }
+
+/**
+ * A save answers the profile as stored after it, or, when a part the user
+ * changed was also changed elsewhere since `base`, a conflict: nothing is
+ * written, and `profile` is the stored profile, for the panel to rebase on.
+ */
+export type SaveProfileResponse = GetProfileResponse | { conflict: true; profile: Profile; parts: ProfilePart[] };
 
 /** The stored documents, metadata only, after any change; `error` says why a change did not take. */
 export interface ListDocumentsResponse {

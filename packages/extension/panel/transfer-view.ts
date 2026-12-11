@@ -1,7 +1,7 @@
 // Pure view-model for backing up and importing the profile: the export
 // form (what it offers, the warning an unprotected file gets, the
 // passphrase checks), the import review (rows grouped by section, tagged
-// add or change, the button's count), and every sentence either says,
+// add, change, or fill in, the button's count), and every sentence either says,
 // with where each error goes. No DOM, so each decision is unit tested;
 // main.ts renders and wires.
 
@@ -31,6 +31,8 @@ export const EXPORT_INTRO = "Save your profile to a file you keep, to restore it
 export const IMPORT_INTRO = "What this file would add or change. Tick what to keep; nothing is saved until you import.";
 export const IMPORT_PASSPHRASE_HINT = "This backup is protected. Enter the passphrase it was exported with.";
 export const NOTHING_TO_IMPORT = "Nothing new to import: your profile already holds everything in this file.";
+const NOTHING_TO_IMPORT_ELSE = "Nothing new to import: your profile already holds everything else in this file.";
+export const EMPTY_IMPORT = "This file holds nothing to import: no profile details, saved answers, or documents.";
 export const READING_FILE = "Reading the file…";
 export const EXPORTING = "Preparing the file…";
 export const IMPORTING = "Importing…";
@@ -115,7 +117,7 @@ const SOURCE_LABELS: Record<ImportSource, string> = {
   vcard: "From a vCard",
 };
 
-export type ImportTag = "add" | "change";
+export type ImportTag = "add" | "change" | "fill in";
 
 export interface ImportRow {
   id: string;
@@ -125,8 +127,10 @@ export interface ImportRow {
   value: string;
   /** The whole value, for the row's title, where one line cuts it. */
   full: string;
-  /** What is stored now, struck through beside the new value; only for a change. */
+  /** What is stored now, struck through on the line above the new value; only for a change. */
   current?: string;
+  /** A quiet line beneath the value: the fields a fill-in leaves alone. */
+  note?: string;
   tag: ImportTag;
 }
 
@@ -163,6 +167,27 @@ function oneLine(text: string): string {
   return text.replace(/\s*\n\s*/g, " ");
 }
 
+/**
+ * A fill-in: named by the stored entry it completes, its value the fields
+ * it adds, each with its label, since only some of the entry's fields show.
+ */
+function fillRow(item: Extract<ImportItem, { kind: "fill" }>): ImportRow {
+  const spec = sectionSpec(item.section);
+  const fields = spec.fields.filter((field) => item.values[field.id] !== undefined);
+  const row: ImportRow = {
+    id: item.id,
+    label: item.match[ENTRY_NAME[item.section]] ?? Object.values(item.match)[0] ?? spec.label,
+    value: fields.map((field) => `${field.label}: ${oneLine(item.values[field.id]!)}`).join(" · "),
+    full: fields.map((field) => `${field.label}: ${item.values[field.id]!}`).join("\n"),
+    tag: "fill in",
+  };
+  const differing = spec.fields.filter((field) => item.differing?.includes(field.id)).map((field) => field.label);
+  if (differing.length > 0) {
+    row.note = `Kept as saved: ${differing.join(", ")} (the file differs).`;
+  }
+  return row;
+}
+
 function rowOf(item: ImportItem): ImportRow {
   const tag: ImportTag = "current" in item && item.current !== undefined ? "change" : "add";
   switch (item.kind) {
@@ -173,6 +198,8 @@ function rowOf(item: ImportItem): ImportRow {
     }
     case "entry":
       return { id: item.id, ...entryRow(item.section, item.values), tag };
+    case "fill":
+      return fillRow(item);
     case "answer": {
       const row: ImportRow = { id: item.id, label: item.question, value: oneLine(item.answer), full: item.answer, tag };
       if (item.current !== undefined) row.current = oneLine(item.current);
@@ -205,30 +232,44 @@ export function importButtonText(count: number): string {
   return count === 0 ? "Nothing selected" : `Import ${plural(count, "item")}`;
 }
 
-/** Documents a backup held that are left out, and why, or null when none were. */
-export function refusedText(refused: readonly RefusedDocument[]): string | null {
-  if (refused.length === 0) {
-    return null;
-  }
-  const parts = refused.map(({ fileName, reason }) => `${fileName} (${reason === "too-large" ? "over 10 MB" : "damaged"})`);
-  return `Left out: ${parts.join(", ")}.`;
+/**
+ * What a file held that is left out, and why, or null when nothing was: a
+ * backup's documents (too large or damaged), then values over the import's
+ * length caps.
+ */
+export function refusedText(refused: readonly RefusedDocument[], tooLong: readonly string[] = []): string | null {
+  const parts = [
+    ...refused.map(({ fileName, reason }) => `${fileName} (${reason === "too-large" ? "over 10 MB" : "damaged"})`),
+    ...tooLong.map((label) => `${label} (too long)`),
+  ];
+  return parts.length === 0 ? null : `Left out: ${parts.join(", ")}.`;
 }
 
 /** The status line while the review shows: where it came from, what it would do, and what it leaves out. */
-export function importSummary(source: ImportSource, items: readonly ImportItem[], refused: readonly RefusedDocument[]): string {
+export function importSummary(source: ImportSource, items: readonly ImportItem[], refused: readonly RefusedDocument[], tooLong: readonly string[] = []): string {
   const changes = items.filter((item) => "current" in item && item.current !== undefined).length;
-  const parts = [`${items.length - changes} to add`];
+  const fills = items.filter((item) => item.kind === "fill").length;
+  const parts = [`${items.length - changes - fills} to add`];
   if (changes > 0) {
     parts.push(`${changes} to change`);
   }
-  const left = refusedText(refused);
+  if (fills > 0) {
+    parts.push(`${fills} to fill in`);
+  }
+  const left = refusedText(refused, tooLong);
   return `${SOURCE_LABELS[source]}: ${parts.join(" · ")}.${left ? ` ${left}` : ""}`;
 }
 
-/** The status line when a file holds nothing new. */
-export function nothingToImportText(refused: readonly RefusedDocument[]): string {
-  const left = refusedText(refused);
-  return left ? `${NOTHING_TO_IMPORT} ${left}` : NOTHING_TO_IMPORT;
+/**
+ * The status line when there is nothing to review: a file that held nothing
+ * the profile keeps says so, rather than claim the profile holds it all.
+ */
+export function nothingToImportText(refused: readonly RefusedDocument[], tooLong: readonly string[] = [], empty = false): string {
+  const left = refusedText(refused, tooLong);
+  if (empty) {
+    return EMPTY_IMPORT;
+  }
+  return left ? `${NOTHING_TO_IMPORT_ELSE} ${left}` : NOTHING_TO_IMPORT;
 }
 
 /**

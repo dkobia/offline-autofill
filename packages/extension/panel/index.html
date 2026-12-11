@@ -332,7 +332,9 @@
 
     <!-- Outside the scroller so it stays put while the (long) profile form scrolls. -->
     <footer id="profile-footer" class="profile-footer" hidden>
-      <p id="profile-status" class="settings-status" hidden></p>
+      <p id="profile-status" class="settings-status" role="status" tabindex="-1" hidden></p>
+      <!-- Only after a save met a conflict: drops the edits for the profile as saved. -->
+      <button id="load-saved-profile-button" type="button" hidden>Load saved profile</button>
       <button id="save-profile-button" class="primary" type="button">Save profile</button>
     </footer>
 

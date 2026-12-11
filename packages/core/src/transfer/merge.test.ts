@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { transferFixture } from "../fixtures.test-util";
 import { normalizeProfile, type Profile } from "../profile/schema";
 import type { BackupDocument } from "./backup";
-import { applyImport, importItemSection, proposeImport, sameDocument, type ImportItem } from "./merge";
+import { fromJsonResume } from "./json-resume";
+import { applyImport, entryIdentity, importItemSection, proposeImport, sameDocument, type ImportItem } from "./merge";
 
 const current: Profile = normalizeProfile({
   identity: { firstName: "Ada", lastName: "Lovelace" },
@@ -81,6 +83,65 @@ describe("proposeImport", () => {
 
   it("proposes nothing for a file that holds only what is stored", () => {
     expect(proposeImport(current, { profile: current, documents: [] })).toEqual([]);
+  });
+});
+
+describe("the same entry, told by its identity", () => {
+  const stored = normalizeProfile(JSON.parse(transferFixture("backup.json")).profile);
+  const resume = fromJsonResume(JSON.parse(transferFixture("resume.json")));
+
+  it("names an entry by its identity fields, and none when one is missing", () => {
+    expect(entryIdentity("employment", { employer: "Halden", title: "Engineer", startDate: "2021-04", location: "London" })).toEqual({ employer: "Halden", title: "Engineer", startDate: "2021-04" });
+    expect(entryIdentity("employment", { employer: "Halden", title: "Engineer" })).toBeUndefined();
+    expect(entryIdentity("education", { institution: "Westmere", degree: "BSc", startDate: "2013-09" })).toEqual({ institution: "Westmere", degree: "BSc", startDate: "2013-09" });
+    expect(entryIdentity("education", { institution: "Westmere", fieldOfStudy: "Maths" })).toEqual({ institution: "Westmere", fieldOfStudy: "Maths" });
+    expect(entryIdentity("address", { line1: "27 Quillon Lane", postalCode: "N1 9GU", city: "London" })).toEqual({ line1: "27 Quillon Lane", postalCode: "N1 9GU" });
+    expect(entryIdentity("address", { line1: "27 Quillon Lane", city: "London" })).toEqual({ line1: "27 Quillon Lane", city: "London" });
+  });
+
+  it("fills in what a stored entry lacks from the same person's resume, rather than adding the job, school, or address twice", () => {
+    const items = proposeImport(stored, { profile: resume, documents: [] });
+    const fills = items.filter((item) => item.kind === "fill");
+    expect(fills).toEqual([
+      { id: "fill:address:0", kind: "fill", section: "address", match: { line1: "27 Quillon Lane", postalCode: "N1 9GU" }, values: { region: "Greater London" } },
+      { id: "fill:education:0", kind: "fill", section: "education", match: { institution: "Westmere College", degree: "Bachelor of Science", startDate: "2013-09" }, values: { gpa: "3.7" } },
+      {
+        id: "fill:employment:0",
+        kind: "fill",
+        section: "employment",
+        match: { employer: "Halden Cartography", title: "Senior Data Engineer", startDate: "2021-04" },
+        values: { location: "London" },
+        differing: ["description"],
+      },
+    ]);
+    // Only the jobs the backup does not hold are new.
+    expect(items.filter((item) => item.kind === "entry").map((item) => item.kind === "entry" && item.values.employer)).toEqual(["Brightwater Analytics", "Corner Bookshop"]);
+
+    const { profile, outcome } = applyImport(stored, fills);
+    expect(outcome).toEqual({ added: 0, changed: 3, skipped: 0 });
+    expect(profile.employment).toHaveLength(1);
+    // A value the stored entry holds is never overwritten, even where the file says otherwise.
+    expect(profile.employment[0]).toEqual({ ...stored.employment[0], location: "London" });
+    expect(profile.education[0]).toEqual({ ...stored.education[0], gpa: "3.7" });
+    expect(profile.address[0]).toEqual({ ...stored.address[0], region: "Greater London" });
+  });
+
+  it("fills only what is still empty when applied, finds the entry wherever it moved, and skips one that went", () => {
+    const [fill] = proposeImport(stored, { profile: resume, documents: [] }).filter((item) => item.kind === "fill" && item.section === "employment");
+    const moved = normalizeProfile({ ...stored, employment: [{ employer: "Brightwater Analytics" }, { ...stored.employment[0], location: "Leeds" }] });
+    expect(applyImport(moved, [fill!])).toMatchObject({ outcome: { changed: 0, skipped: 1 }, profile: { employment: [{}, { location: "Leeds" }] } });
+    const elsewhere = normalizeProfile({ ...stored, employment: [{ employer: "Brightwater Analytics" }, stored.employment[0]] });
+    expect(applyImport(elsewhere, [fill!]).profile.employment[1]).toMatchObject({ location: "London" });
+    const gone = normalizeProfile({ ...stored, employment: [] });
+    expect(applyImport(gone, [fill!]).outcome).toEqual({ added: 0, changed: 0, skipped: 1 });
+  });
+
+  it("offers nothing for the same entry when it lacks nothing, and adds an entry without a full identity as before", () => {
+    expect(proposeImport(stored, { profile: stored, documents: [] })).toEqual([]);
+    const loose = normalizeProfile({ employment: [{ employer: "Halden Cartography" }] });
+    expect(proposeImport(stored, { profile: loose, documents: [] })).toEqual([]);
+    const other = normalizeProfile({ employment: [{ employer: "Halden Cartography", title: "Analyst" }] });
+    expect(proposeImport(stored, { profile: other, documents: [] }).map((item) => item.kind)).toEqual(["entry"]);
   });
 });
 

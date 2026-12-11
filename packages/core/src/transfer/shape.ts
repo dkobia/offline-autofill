@@ -94,16 +94,27 @@ export function linkKind(url: string): LinkKind {
   return "website";
 }
 
-/** A two-letter region code as its English name ("US" -> "United States"); anything else as it is. */
-export function countryName(raw: string): string {
+/**
+ * A two-letter region code as its English name ("US" -> "United States"), or
+ * undefined when it names no country (unassigned, or "ZZ", the code for an
+ * unknown region): a country the profile would show as "Unknown Region", or
+ * as two letters, is no country. Anything longer is a name already, as it is.
+ */
+export function countryName(raw: string): string | undefined {
   const code = raw.trim();
+  if (code === "") {
+    return undefined;
+  }
   if (!/^[A-Za-z]{2}$/.test(code)) {
     return code;
   }
+  if (code.toUpperCase() === "ZZ") {
+    return undefined;
+  }
   try {
-    return new Intl.DisplayNames(["en"], { type: "region" }).of(code.toUpperCase()) ?? code;
+    return new Intl.DisplayNames(["en"], { type: "region", fallback: "none" }).of(code.toUpperCase());
   } catch {
-    return code;
+    return undefined;
   }
 }
 

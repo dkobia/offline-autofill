@@ -10,6 +10,7 @@ import {
   importErrorPlace,
   importFileProblem,
   importGroups,
+  EMPTY_IMPORT,
   importSummary,
   importedText,
   nothingToImportText,
@@ -131,6 +132,28 @@ describe("import review", () => {
     expect(rows.find((row) => row.id === "document:0")).toMatchObject({ label: "rowan-ashby-resume.pdf", value: "Resume / CV · 184 KB", tag: "add" });
   });
 
+  it("names a fill-in by the stored entry it completes, lists only what it adds, and notes what it leaves alone", () => {
+    const fill: ImportItem = {
+      id: "fill:employment:0",
+      kind: "fill",
+      section: "employment",
+      match: { employer: "Halden Cartography", title: "Senior Data Engineer", startDate: "2021-04" },
+      values: { location: "London", endDate: "2024-01" },
+      differing: ["description"],
+    };
+    const [group] = importGroups([fill]);
+    expect(group!.label).toBe("Employment");
+    expect(group!.rows[0]).toEqual({
+      id: "fill:employment:0",
+      label: "Halden Cartography",
+      value: "Location: London · End date: 2024-01",
+      full: "Location: London\nEnd date: 2024-01",
+      note: "Kept as saved: Description (the file differs).",
+      tag: "fill in",
+    });
+    expect(importSummary("json-resume", [...items, fill], [])).toBe("From a JSON Resume: 5 to add · 2 to change · 1 to fill in.");
+  });
+
   it("counts the ticked rows on the button", () => {
     expect(importButtonText(0)).toBe("Nothing selected");
     expect(importButtonText(1)).toBe("Import 1 item");
@@ -146,7 +169,22 @@ describe("import review", () => {
     expect(refusedText([])).toBeNull();
     expect(refusedText([{ fileName: "a.pdf", reason: "damaged" }, { fileName: "b.pdf", reason: "too-large" }])).toBe("Left out: a.pdf (damaged), b.pdf (over 10 MB).");
     expect(nothingToImportText([])).toBe("Nothing new to import: your profile already holds everything in this file.");
-    expect(nothingToImportText([{ fileName: "a.pdf", reason: "damaged" }])).toContain("Left out: a.pdf (damaged).");
+    expect(nothingToImportText([{ fileName: "a.pdf", reason: "damaged" }])).toBe(
+      "Nothing new to import: your profile already holds everything else in this file. Left out: a.pdf (damaged).",
+    );
+  });
+
+  it("lists values left out for their length with the documents", () => {
+    expect(refusedText([{ fileName: "a.pdf", reason: "damaged" }], ["First name", "Employment: Description"])).toBe(
+      "Left out: a.pdf (damaged), First name (too long), Employment: Description (too long).",
+    );
+    expect(importSummary("vcard", items.slice(0, 1), [], ["Website"])).toBe("From a vCard: 1 to add. Left out: Website (too long).");
+    expect(nothingToImportText([], ["Website"])).toBe("Nothing new to import: your profile already holds everything else in this file. Left out: Website (too long).");
+  });
+
+  it("says an empty file holds nothing, rather than that the profile already holds it all", () => {
+    expect(nothingToImportText([], [], true)).toBe(EMPTY_IMPORT);
+    expect(EMPTY_IMPORT).toBe("This file holds nothing to import: no profile details, saved answers, or documents.");
   });
 
   it("says what an import did, as the background counted it", () => {

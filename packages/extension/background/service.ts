@@ -61,6 +61,7 @@ import {
   mergeFormContexts,
   normalizeDocuments,
   normalizeProfile,
+  mergeProfileEdits,
   normalizeSiteMappings,
   outlineForm,
   planFill,
@@ -110,6 +111,7 @@ import type {
   FillRequest,
   FillResponse,
   GetProfileResponse,
+  SaveProfileResponse,
   GetSettingsResponse,
   HighlightResponse,
   ListDocumentsResponse,
@@ -269,7 +271,22 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         return guarded(() => loadProfile().then((profile): GetProfileResponse => ({ profile })));
       case "save-profile": {
         const profile = normalizeProfile(request.profile);
-        return guarded(() => withProfileLock(() => vault.write(PROFILE_KEY, profile).then((): GetProfileResponse => ({ profile }))));
+        if (request.base === undefined) {
+          return guarded(() => withProfileLock(() => vault.write(PROFILE_KEY, profile).then((): GetProfileResponse => ({ profile }))));
+        }
+        const base = request.base;
+        // Only the editor's own changes, laid onto the profile as stored now: a write made elsewhere since is never dropped.
+        return guarded(() =>
+          withProfileLock(async (): Promise<SaveProfileResponse> => {
+            const stored = await loadProfile();
+            const merged = mergeProfileEdits(base, profile, stored);
+            if (merged.conflicts.length > 0) {
+              return { conflict: true, profile: stored, parts: merged.conflicts };
+            }
+            await vault.write(PROFILE_KEY, merged.profile);
+            return { profile: merged.profile };
+          }),
+        );
       }
       case "list-documents":
         return guarded(() =>
@@ -755,7 +772,14 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     }
     const profile = await loadProfile();
     const stored = await documentsLike(imported.documents);
-    return { ok: true, source: imported.source, items: proposeImport(profile, imported, stored), refused: imported.refused };
+    return {
+      ok: true,
+      source: imported.source,
+      items: proposeImport(profile, imported, stored),
+      refused: imported.refused,
+      tooLong: imported.tooLong,
+      empty: imported.empty,
+    };
   }
 
   /**

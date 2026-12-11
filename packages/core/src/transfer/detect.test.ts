@@ -54,4 +54,21 @@ describe("readImport", () => {
     await expect(readImport(text, "b.json", "wrong passphrase", FIXTURE_ITERATIONS)).rejects.toMatchObject({ code: "wrong-passphrase" });
     expect((await readImport(text, "b.json", FIXTURE_PASSPHRASE, FIXTURE_ITERATIONS)).profile.identity).toMatchObject({ firstName: "Rowan" });
   });
+
+  it("says when a file holds nothing the profile keeps, and only then", async () => {
+    expect(await readImport("BEGIN:VCARD\r\nVERSION:4.0\r\nEND:VCARD\r\n", "empty.vcf")).toMatchObject({ source: "vcard", empty: true, tooLong: [] });
+    expect(await readImport(JSON.stringify({ basics: { name: "" }, work: [] }), "resume.json")).toMatchObject({ source: "json-resume", empty: true });
+    expect(await readImport(JSON.stringify({ basics: {}, interests: [{ name: "Maps" }] }), "resume.json")).toMatchObject({ empty: true });
+    expect(await readImport(transferFixture("resume.json"), "resume.json")).toMatchObject({ empty: false, tooLong: [] });
+  });
+
+  it("leaves out an over-long value, and a file whose only value was over-long is not called empty", async () => {
+    const long = "x".repeat(1_001);
+    const read = await readImport(JSON.stringify({ basics: { name: "Rowan Ashby", label: long, email: `${long}@example.com` } }), "resume.json");
+    expect(read.profile.contact.email).toBeUndefined();
+    expect(read.profile.identity.firstName).toBe("Rowan");
+    expect(read.tooLong).toEqual(["Email"]);
+    const only = await readImport(`BEGIN:VCARD\r\nVERSION:4.0\r\nEMAIL:${long}@example.com\r\nEND:VCARD\r\n`, "card.vcf");
+    expect(only).toMatchObject({ empty: false, tooLong: ["Email"] });
+  });
 });

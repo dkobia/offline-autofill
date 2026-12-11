@@ -5,7 +5,10 @@
 // A merge never overwrites what it did not show: a single field is added
 // when the profile has none, or changed when the user ticks a change shown
 // with both values; a repeating entry (an address, a school, a job) is only
-// ever added, and only when no entry already holds all it says; a saved
+// added when no entry already holds all it says and none is the same entry
+// (the same job, school, or address, told by its identity fields); one that
+// is the same entry fills in only the fields the stored one lacks, never
+// overwriting one it holds; a saved
 // answer is added, or its answer changed, by question; a document is added
 // unless the same file (name, size, and bytes) is already stored. A choice
 // that no longer holds when it is applied (the field filled in or edited
@@ -25,6 +28,13 @@ export type ImportItem =
   | { id: string; kind: "field"; key: ProfileKey; value: string; current?: string }
   /** A new entry of a repeating section. */
   | { id: string; kind: "entry"; section: RepeatingSectionId; values: SectionValues }
+  /**
+   * Fields a stored entry lacks, from the same entry in the file (told by
+   * `entryIdentity`): `match` is the stored entry's identity fields, to find
+   * it again; `differing` names the fields both hold with other values, which
+   * are left alone.
+   */
+  | { id: string; kind: "fill"; section: RepeatingSectionId; match: SectionValues; values: SectionValues; differing?: string[] }
   /** A saved answer: added, or its answer changed from `current`. */
   | { id: string; kind: "answer"; question: string; answer: string; multiline?: true; current?: string }
   /** A document from a backup, with its bytes. */
@@ -52,6 +62,39 @@ export function sameDocument(a: DocumentBytes, b: DocumentBytes): boolean {
 /** Whether an entry already holds everything another says (folded: case, spacing, and punctuation aside). */
 function covers(existing: SectionValues, incoming: SectionValues): boolean {
   return Object.entries(incoming).every(([field, value]) => existing[field] !== undefined && foldValue(existing[field]!) === foldValue(value));
+}
+
+/**
+ * The fields that tell an entry apart from another of its section, or
+ * undefined when the entry lacks them: a job by its employer, title, and
+ * start; a school by its institution, degree, and start, or by its
+ * institution and field when it names no degree; an address by its street
+ * and postal code, or its street and city when it has no postal code.
+ */
+const IDENTITY: Record<RepeatingSectionId, (values: SectionValues) => string[]> = {
+  employment: () => ["employer", "title", "startDate"],
+  education: (values) => (values.degree !== undefined ? ["institution", "degree", "startDate"] : ["institution", "fieldOfStudy"]),
+  address: (values) => (values.postalCode !== undefined ? ["line1", "postalCode"] : ["line1", "city"]),
+};
+
+/** An entry's identity fields and their values, or undefined when it lacks one of them. */
+export function entryIdentity(section: RepeatingSectionId, values: SectionValues): SectionValues | undefined {
+  const fields = IDENTITY[section](values);
+  if (fields.some((field) => values[field] === undefined)) {
+    return undefined;
+  }
+  return Object.fromEntries(fields.map((field) => [field, values[field]!]));
+}
+
+/** Whether two entries are the same entry: the same identity fields, each equal folded. */
+function sameEntry(section: RepeatingSectionId, a: SectionValues, b: SectionValues): boolean {
+  const left = entryIdentity(section, a);
+  const right = entryIdentity(section, b);
+  if (!left || !right) {
+    return false;
+  }
+  const fields = Object.keys(left);
+  return fields.length === Object.keys(right).length && fields.every((field) => right[field] !== undefined && foldValue(left[field]!) === foldValue(right[field]!));
 }
 
 function answersByQuestion(answers: readonly SavedAnswer[]): Map<string, SavedAnswer> {
@@ -82,6 +125,32 @@ export function proposeImport(current: Profile, incoming: { profile: Profile; do
       const kept: SectionValues[] = [...profile[id]];
       next[id].forEach((values, index) => {
         if (kept.some((existing) => covers(existing, values))) {
+          return;
+        }
+        const same = profile[id].find((existing) => sameEntry(id, existing, values));
+        if (same) {
+          // The same entry, holding more or other: only what the stored one lacks is offered.
+          const missing: SectionValues = {};
+          const differing: string[] = [];
+          for (const [field, value] of Object.entries(values)) {
+            if (same[field] === undefined) {
+              missing[field] = value;
+            } else if (foldValue(same[field]!) !== foldValue(value)) {
+              differing.push(field);
+            }
+          }
+          if (Object.keys(missing).length > 0) {
+            const item: ImportItem = { id: `fill:${id}:${index}`, kind: "fill", section: id, match: entryIdentity(id, same)!, values: missing };
+            if (differing.length > 0) {
+              item.differing = differing;
+            }
+            items.push(item);
+          }
+          kept.push(values);
+          return;
+        }
+        if (kept.some((existing) => sameEntry(id, existing, values))) {
+          // The same entry twice in the file: the first stands.
           return;
         }
         kept.push(values);
@@ -138,6 +207,7 @@ export function importItemSection(item: ImportItem): SectionId | "answers" | "do
     case "field":
       return splitKey(item.key).section;
     case "entry":
+    case "fill":
       return item.section;
     case "answer":
       return "answers";
@@ -201,6 +271,29 @@ export function applyImport(current: Profile, chosen: readonly ImportItem[]): { 
         }
         next[item.section].push(values);
         outcome.added += 1;
+        break;
+      }
+      case "fill": {
+        const section = isRepeatingSection(item.section) ? item.section : undefined;
+        const match = section ? entryValues(section, item.match) : undefined;
+        const values = section ? entryValues(section, item.values) : undefined;
+        // The same entry, found again by its identity: it may have moved since the review.
+        const entry = section && match && values ? next[section].find((existing) => sameEntry(section, existing, match)) : undefined;
+        let filled = 0;
+        if (entry && values) {
+          for (const [field, value] of Object.entries(values)) {
+            // Only a field still empty: one filled in since the review is left as it is.
+            if (entry[field] === undefined) {
+              entry[field] = value;
+              filled += 1;
+            }
+          }
+        }
+        if (filled > 0) {
+          outcome.changed += 1;
+        } else {
+          outcome.skipped += 1;
+        }
         break;
       }
       case "answer": {
