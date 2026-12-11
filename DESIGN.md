@@ -1,0 +1,123 @@
+# Design
+
+How Offline Autofill looks and behaves on screen.
+The family language comes first and is shared with Moiré and Offline TL;DR; the Offline Autofill section after it is this project's own.
+
+## Family language
+
+This part is the same in Moiré, Offline TL;DR, and Offline Autofill.
+Change it in all three repos in the same pass, so the family keeps one voice.
+
+### Character
+
+A precision instrument: quiet, exact, and calm.
+The tool says what it is doing in plain words and gets out of the way.
+Every surface (panel, popup, options page, onboarding, anything drawn on a page) follows these rules, not just the panel.
+
+### Color
+
+Near-monochrome inks and grays, anchored on the logo ink `#1f2328`.
+Color carries state only: ok (green), warn (amber), and down or danger (red).
+No decorative color, no gradients, no illustration.
+
+Light and dark are two explicit palettes switched by `prefers-color-scheme`, with `color-scheme: light dark` on the root.
+No `color-mix` on `currentColor` and no opacity tricks to derive a dark color from a light one.
+Styles use the tokens; a raw color appears only where the tokens are defined, or where the page's stylesheet cannot reach them (an element drawn on a web page).
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--bg` | `#f5f5f3` | `#131417` | the page behind cards |
+| `--surface` | `#ffffff` | `#1b1d21` | cards, inputs |
+| `--surface-2` | `#ecedea` | `#26292e` | quiet fills: chips, hover, code |
+| `--ink` | `#1f2328` | `#e7e9eb` | text, primary action, focus ring |
+| `--muted` | `#656d76` | `#9aa1a8` | secondary text, micro-labels |
+| `--line` | `#dfe1de` | `#2c2f34` | hairline borders and rules |
+| `--ok` | `#1a7f37` | `#57ab5a` | ok state |
+| `--warn` | `#9a6700` | `#d29922` | warn state |
+| `--down` | `#b42318` | `#e5534b` | down or danger state |
+| `--warn-line` / `--warn-surface` | `#e4cf9e` / `#fcf7ec` | `#57461c` / `#201d15` | a warn notice's border and fill |
+| `--down-line` / `--down-surface` | `#eab7b1` / `#fdf2f1` | `#5f2b26` / `#251817` | a down notice's border and fill |
+
+### Type
+
+- Space Grotesk for headings, sentences, and buttons (`--font-display`).
+- JetBrains Mono for labels, statuses, data, identifiers, and commands (`--font-mono`), with ligatures off.
+- Micro-labels are uppercase mono with wide tracking, in `--muted`.
+- Both fonts are bundled as woff2 in `packages/extension/panel/fonts/` and never loaded from a remote host.
+
+### Space and shape
+
+- A 4/8 spacing rhythm: gaps and card padding are mostly 8, 12, and 16px; tighter 2 to 6px padding is for small controls.
+- Hairline borders: 1px in `--line`.
+- Cards have a 10px radius; controls inside them 6px; chips and small marks 4px.
+- No shadows inside the panel; a border separates.
+
+### Hierarchy
+
+- One primary action per view, solid ink (`button.primary`); every other button is quiet and outlined.
+- Plain language at the top rank: a short human status next to a dot ("Ready", "Offline"), and error copy that says what to do next.
+- Developer detail (rule traces, raw ids, endpoints, confidence values) is kept but demoted into `<details>`; raw identifiers render as small muted mono, never at decision rank.
+- Enum values reach the screen through exhaustive `Record`s of human labels, never raw.
+- Shell commands render in mono blocks with `user-select: all`.
+
+### One expressive element
+
+Each surface has one expressive element, built from the product's logo motif; everything else stays disciplined.
+Motion is rare and means something: work in progress, never decoration.
+
+### Accessibility floor
+
+- A visible `:focus-visible` ring in ink on every interactive element.
+- `prefers-reduced-motion` respected: animation stops and scrolling is instant.
+- Real, labeled form controls; an icon-only button has an `aria-label`.
+- Buttons at least 28px tall.
+- Text meets WCAG AA contrast in both palettes.
+- `[hidden] { display: none !important; }` stays, so an author `display` rule never shows a hidden section.
+
+### Code
+
+- Presentation logic that decides what to show is pure and DOM-free, with colocated unit tests; the rendering module only renders and wires.
+- The panel is the reference implementation: read its stylesheet before adding a component, and reuse its classes and tokens rather than inventing near-copies.
+
+### Checking a change
+
+Look at every surface a change touches in both palettes, at sidepanel width (320 to 400px) and wide (640px), with long labels and long values.
+Report alignment, spacing, clipping, focus, and contrast problems, even ones the change did not cause.
+
+## Offline Autofill
+
+### Surfaces
+
+- The panel: the side panel on Chrome and the popup on Firefox (380 by 560px), with the Fill, Profile, Documents, and Settings views.
+- The outline drawn on a web page around the field a review row fills.
+
+### Expressive element
+
+Stacked form fields filling in, the last one still being typed: the logo's motif.
+It is the fill view's empty-state glyph, which pulses while a scan runs.
+
+### Status
+
+The header dot reads "Ready", "Rules only", or the model's trouble in a few words.
+An unreachable model is a warning, never a blocker: filling works with the built-in rules alone.
+
+### Review rows
+
+- A row is a checkbox, the field's label, the value, and a tag; the whole row toggles the checkbox.
+- The value is mono and quiet: an editor shows no border until it is hovered or focused, so the list reads as values, not as a form.
+- The tag says what to check: "model" for the model's mapping, "you" for one the user assigned, "guess" for a weak rule, or "edited" (in ink) once the user changed the value; a confident rule's unedited row has none.
+- A second line holds an entry picker (another address or job) or a several-line value; the checkbox spans the lines and the label keeps the first.
+- Switching one row to another entry switches the rows of its section on the same entry with it, and unticks one the new entry cannot fill, so an address or a job is never mixed.
+- Clicking a row's label toggles it, as it always has; hovering a row finds its field without changing anything.
+- "Not recognized" and "Skipped" are collapsed `<details>` lists below the plan; a picker beside an unrecognized field assigns it a profile item.
+
+### The outline on the page
+
+The only thing the extension draws on a web page.
+It is the extension's own element, never a change to the page's control: a 2px ink border with a white halo, so it reads on light and dark pages, a 4px radius, and `pointer-events: none`.
+Hovering a row shows it without scrolling; focusing or clicking a row also scrolls the field to the middle of the view, instantly under reduced motion.
+It goes when the pointer or focus leaves the list, when a scan or fill starts, and when the panel closes.
+
+### Reference
+
+`packages/extension/panel/panel.css`, with the pure view modules beside it (`plan-view.ts`, `status-view.ts`, `profile-form.ts`, and the rest listed in AGENTS.md).

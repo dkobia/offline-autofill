@@ -10,8 +10,8 @@ import type { UploadField } from "../forms/uploads";
 import { documentKey, type DocumentKey, type DocumentKind } from "../documents/kinds";
 import { acceptsFile, newestFirst, type StoredDocument } from "../documents/store";
 import type { FillKey } from "../profile/answers";
-import { fieldSpec, isProfileKey } from "../profile/keys";
-import { answerOf, resolveValue, type Profile } from "../profile/schema";
+import { fieldSpec, isProfileKey, isRepeatingKey, sectionSpec, splitKey } from "../profile/keys";
+import { answerOf, entryCount, resolveValue, type Profile } from "../profile/schema";
 import type { FieldMapping, MappingSource } from "../mapping/types";
 import type { UploadMapping } from "../mapping/uploads";
 import { aliasesOf } from "./aliases";
@@ -28,6 +28,30 @@ export interface Assignment {
   confidence: number;
   /** The field's label, for the review list. */
   label?: string;
+  /** How the user may change the value in review, for this fill only. */
+  editor?: ValueEditor;
+  /** For a key of a repeating section, every entry of the profile that fills the field, when there is more than one. */
+  entries?: EntryChoice[];
+}
+
+/**
+ * The control a value is edited with in review: the field's own options for
+ * a dropdown or radio group, several lines for a textarea, else one line
+ * of the input's type.
+ */
+export type ValueEditor = { kind: "choice"; options: FieldOption[] } | { kind: "multiline" } | { kind: "text"; type: EditorInputType };
+
+export type EditorInputType = "text" | "date" | "month" | "email" | "tel" | "url" | "number";
+
+const EDITOR_INPUT_TYPES: readonly EditorInputType[] = ["date", "month", "email", "tel", "url", "number"];
+
+/** Another entry of a repeating section that fills the field, shaped for it like the planned one. */
+export interface EntryChoice {
+  entry: number;
+  /** The section and the entry's number: "Employment 2". */
+  label: string;
+  value: string;
+  display: string;
 }
 
 export type SkipReason =
@@ -122,6 +146,51 @@ export function shapeDate(value: string, type: string): string {
   return value;
 }
 
+/**
+ * A profile value as this field takes it: the matching option of a
+ * dropdown or radio group, a date shaped to the input; undefined when the
+ * field has options and none matches.
+ */
+function shapeFor(field: CollectedField, key: FillKey, raw: string): { value: string; display: string } | undefined {
+  if (field.options && field.options.length > 0) {
+    const option = matchOption(field.options, raw);
+    return option ? { value: option.value, display: option.label || option.value } : undefined;
+  }
+  if (isProfileKey(key) && (fieldSpec(key).kind === "date" || fieldSpec(key).kind === "month")) {
+    const value = shapeDate(raw, field.type);
+    return { value, display: value };
+  }
+  return { value: raw, display: raw };
+}
+
+export function editorFor(field: CollectedField): ValueEditor {
+  if (field.options && field.options.length > 0) {
+    return { kind: "choice", options: field.options.map(({ value, label }) => ({ value, label })) };
+  }
+  if (field.tag === "textarea") {
+    return { kind: "multiline" };
+  }
+  const type = EDITOR_INPUT_TYPES.find((candidate) => candidate === field.type) ?? "text";
+  return { kind: "text", type };
+}
+
+/** Every entry of the key's repeating section that fills the field, shaped for it; empty for a single section or a saved answer. */
+function entriesFor(field: CollectedField, key: FillKey, profile: Profile): EntryChoice[] {
+  if (!isProfileKey(key) || !isRepeatingKey(key)) {
+    return [];
+  }
+  const section = splitKey(key).section;
+  const choices: EntryChoice[] = [];
+  for (let entry = 0; entry < entryCount(profile, section); entry++) {
+    const raw = resolveValue(profile, key, entry);
+    const shaped = raw === undefined ? undefined : shapeFor(field, key, raw);
+    if (shaped) {
+      choices.push({ entry, label: `${sectionSpec(section).label} ${entry + 1}`, ...shaped });
+    }
+  }
+  return choices;
+}
+
 function fieldLabel(field: CollectedField): string | undefined {
   return field.label ?? field.ariaLabel ?? field.placeholder ?? field.nearbyText;
 }
@@ -214,30 +283,24 @@ export function planFill(
       continue;
     }
 
-    let value = raw;
-    let display = raw;
-    if (field.options && field.options.length > 0) {
-      const option = matchOption(field.options, raw);
-      if (!option) {
-        skip("no-option-match");
-        continue;
-      }
-      value = option.value;
-      display = option.label || option.value;
-    } else if (isProfileKey(mapping.key) && (fieldSpec(mapping.key).kind === "date" || fieldSpec(mapping.key).kind === "month")) {
-      value = shapeDate(raw, field.type);
-      display = value;
+    const shaped = shapeFor(field, mapping.key, raw);
+    if (!shaped) {
+      skip("no-option-match");
+      continue;
     }
 
     const assignment: Assignment = {
       ref: mapping.ref,
       key: mapping.key,
       entry: mapping.entry,
-      value,
-      display,
+      value: shaped.value,
+      display: shaped.display,
       source: mapping.source,
       confidence: mapping.confidence,
+      editor: editorFor(field),
     };
+    const entries = entriesFor(field, mapping.key, profile);
+    if (entries.length > 1) assignment.entries = entries;
     // A saved answer's question names a field that has no label of its own.
     const label = fieldLabel(field) ?? answerOf(profile, mapping.key)?.question;
     if (label) assignment.label = label;

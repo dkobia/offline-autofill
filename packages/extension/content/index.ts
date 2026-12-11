@@ -6,7 +6,16 @@
 // The visibility check is the live one: computed style and layout, which
 // core cannot know from markup alone.
 
-import { applyAssignments, collectAnswers, collectFields, collectFormContext, collectUploads, type CollectEnvironment } from "@offline-autofill/core";
+import {
+  applyAssignments,
+  clearHighlight,
+  collectAnswers,
+  collectFields,
+  collectFormContext,
+  collectUploads,
+  showHighlight,
+  type CollectEnvironment,
+} from "@offline-autofill/core";
 import type {
   ApplyFillResponse,
   CollectFieldsResponse,
@@ -14,6 +23,7 @@ import type {
   DescribeFormResponse,
   GetPageUrlResponse,
   CollectAnswersResponse,
+  HighlightResponse,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
 
@@ -43,8 +53,29 @@ const liveEnvironment: CollectEnvironment = {
       }
     }
     const rect = el.getBoundingClientRect();
-    // Zero-size or pushed off the page (left: -9999px honeypots).
-    return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0;
+    if (rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    // Pushed off the page (left: -9999px honeypots), judged where the field
+    // sits in the content, not on screen: one scrolled out of view, in the
+    // window or in a scrolling container such as a modal, is still there.
+    // A fixed element does not move with the window's scroll, so the window's
+    // scroll is not added for one (or for anything inside one).
+    let scrolledX = 0;
+    let scrolledY = 0;
+    let fixed = false;
+    for (let node: HTMLElement | null = el; node && node !== el.ownerDocument.documentElement; node = node.parentElement) {
+      if (node !== el) {
+        scrolledX += node.scrollLeft;
+        scrolledY += node.scrollTop;
+      }
+      fixed ||= getComputedStyle(node).position === "fixed";
+    }
+    if (!fixed) {
+      scrolledX += el.ownerDocument.defaultView?.scrollX ?? 0;
+      scrolledY += el.ownerDocument.defaultView?.scrollY ?? 0;
+    }
+    return rect.right + scrolledX > 0 && rect.bottom + scrolledY > 0;
   },
 };
 
@@ -73,6 +104,13 @@ if (!world[LOADED_FLAG]) {
         const response: GetPageUrlResponse = { url: location.href };
         return Promise.resolve(response);
       }
+      case "highlight": {
+        const response: HighlightResponse = { found: showHighlight(document, request.ref, { scroll: request.scroll === true }) };
+        return Promise.resolve(response);
+      }
+      case "clear-highlight":
+        clearHighlight(document);
+        return Promise.resolve({});
       case "collect-answers": {
         // Fields and values from one pass: the page cannot change a field between the look and the read.
         const response: CollectAnswersResponse = collectAnswers(document, liveEnvironment);

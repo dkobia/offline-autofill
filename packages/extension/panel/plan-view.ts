@@ -2,7 +2,7 @@
 // out. No DOM, so the copy for every scan outcome is unit tested.
 
 import type { FillOutcome, FillPlan } from "@offline-autofill/core";
-import type { Assignment, Attachment, AttachmentChoice, MappingSource, SkipReason } from "@offline-autofill/core";
+import type { Assignment, Attachment, AttachmentChoice, EntryChoice, MappingSource, SkipReason, ValueEditor } from "@offline-autofill/core";
 import type { AssignChoice, AssignFieldResponse, EngineErrorCode, ScanResponse } from "@offline-autofill/shared";
 
 /** One stored document the user may attach to an upload row. */
@@ -20,6 +20,92 @@ export interface PlanRow {
   tag: string;
   /** Present for an upload: the planned document and every alternative the field accepts (the planned one first). */
   file?: { documentId: string; choices: FileChoice[] };
+  /** Present for a value: what the control will receive, how it may be edited, and the other entries that fill it. */
+  edit?: { value: string; editor: ValueEditor; section: string; entry: number; entries: EntryOption[] };
+}
+
+/** One entry of a repeating section the user may fill a field from instead. */
+export interface EntryOption {
+  entry: number;
+  /** "Employment 2 · Babbage & Co": the entry, then what it fills. */
+  label: string;
+  value: string;
+}
+
+/** What the page outlines now: the row's ref, on which tab, and whether it was scrolled to. */
+export interface Highlighted {
+  tabId: number;
+  ref: string;
+  scrolled: boolean;
+}
+
+/**
+ * Whether a row's pointer or focus needs a new outline: not for the row
+ * already outlined, unless it now asks to scroll and was not scrolled to.
+ */
+export function highlightNeeded(current: Highlighted | null, tabId: number, ref: string, scroll: boolean): boolean {
+  return !current || current.tabId !== tabId || current.ref !== ref || (scroll && !current.scrolled);
+}
+
+/** Whether a row's value differs from what the plan (or the entry the user picked) puts there. */
+export function isEdited(value: string, planned: string): boolean {
+  return value !== planned;
+}
+
+/** The tag a row shows: "edited" once the user changed its value, its source otherwise. */
+export function rowTag(tag: string, edited: boolean): string {
+  return edited ? "edited" : tag;
+}
+
+/** What a written value reads as: a dropdown's option label, else the value itself. */
+export function shownValue(editor: ValueEditor | undefined, value: string): string {
+  if (editor?.kind === "choice") {
+    return editor.options.find((option) => option.value === value)?.label || value;
+  }
+  return value;
+}
+
+/**
+ * A review row as an entry switch sees it: its section, its block (the
+ * entry the plan gave it, which never changes, so a form's second address
+ * block stays apart however the user switches), and the entries that can
+ * fill it.
+ */
+export interface EntryRow {
+  ref: string;
+  section: string;
+  block: number;
+  entries: readonly number[];
+  /** The user typed its value: it is theirs now, not an entry's. */
+  edited: boolean;
+}
+
+/**
+ * What switching one row to another entry does to the rest of its block,
+ * so an address or a job is never mixed: the block's rows the new entry
+ * can fill switch with it (and are ticked again if an earlier switch
+ * unticked them), and one it cannot fill is unticked rather than left
+ * filling from another entry. Other blocks of the section stay as they
+ * are, and so does a row the user typed a value into.
+ */
+export function entrySwitch(rows: readonly EntryRow[], ref: string, to: number): { switched: string[]; unticked: string[] } {
+  const row = rows.find((candidate) => candidate.ref === ref);
+  const switched: string[] = [];
+  const unticked: string[] = [];
+  if (!row) {
+    return { switched, unticked };
+  }
+  for (const other of rows) {
+    if (other.ref === ref || other.edited || other.section !== row.section || other.block !== row.block) {
+      continue;
+    }
+    (other.entries.includes(to) ? switched : unticked).push(other.ref);
+  }
+  return { switched, unticked };
+}
+
+function entryOption(choice: EntryChoice): EntryOption {
+  return { entry: choice.entry, label: `${choice.label} · ${choice.display}`, value: choice.value };
 }
 
 /** Assignments first, in the form's order, then the attachments (uploads sit at the end of most forms anyway). */
@@ -31,6 +117,13 @@ export function planRows(plan: FillPlan): PlanRow[] {
       value: assignment.display,
       source: assignment.source,
       tag: tagFor(assignment),
+      edit: {
+        value: assignment.value,
+        editor: assignment.editor ?? { kind: "text", type: "text" },
+        section: assignment.key.slice(0, assignment.key.indexOf(".")),
+        entry: assignment.entry,
+        entries: (assignment.entries ?? []).map(entryOption),
+      },
     }),
   );
   const files = plan.attachments.map(
@@ -136,11 +229,17 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** When every ticked row was emptied in review: nothing is sent to the page. */
+export const NOTHING_TO_FILL = "The ticked rows are empty, so there is nothing to fill.";
+
 /**
  * The run-status line after a fill. `fileRefs` says which refs were
  * attachments, so files are counted as such rather than as fields.
  */
 export function fillSummary(outcome: FillOutcome, fileRefs: ReadonlySet<string> = new Set()): string {
+  if (outcome.filled.length === 0 && outcome.failed.length === 0) {
+    return NOTHING_TO_FILL;
+  }
   const filledFiles = outcome.filled.filter((ref) => fileRefs.has(ref)).length;
   const filledFields = outcome.filled.length - filledFiles;
   if (outcome.failed.length === 0) {
@@ -157,9 +256,10 @@ export function fillSummary(outcome: FillOutcome, fileRefs: ReadonlySet<string> 
   return `${capitalize(didText(filledFields, filledFiles))}, ${outcome.failed.length} couldn’t be written.`;
 }
 
-export function fillButtonText(fields: number, files = 0): string {
+/** `emptied`: ticked rows the user emptied in review, which fill nothing. */
+export function fillButtonText(fields: number, files = 0, emptied = 0): string {
   if (fields + files === 0) {
-    return "Nothing selected";
+    return emptied > 0 ? "Nothing to fill" : "Nothing selected";
   }
   const parts: string[] = [];
   if (fields > 0) {

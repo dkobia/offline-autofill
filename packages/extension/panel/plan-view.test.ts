@@ -9,17 +9,35 @@ import {
   modelErrorText,
   nothingFitsText,
   parseChoiceValue,
+  entrySwitch,
+  highlightNeeded,
+  isEdited,
   planRows,
+  rowTag,
   scanSummary,
+  shownValue,
   skipText,
-  withAssigned,
+  withAssigned, NOTHING_TO_FILL
 } from "./plan-view";
 
 const plan: FillPlan = {
   assignments: [
     { ref: "#a", key: "identity.firstName", entry: 0, value: "Ada", display: "Ada", source: "heuristic", confidence: 0.95, label: "First name" },
-    { ref: "#b", key: "address.region", entry: 0, value: "CA", display: "California", source: "heuristic", confidence: 0.7 },
-    { ref: "#c", key: "employment.description", entry: 0, value: "x", display: "x", source: "model", confidence: 0.6, label: "Duties" },
+    {
+      ref: "#b",
+      key: "address.region",
+      entry: 0,
+      value: "CA",
+      display: "California",
+      source: "heuristic",
+      confidence: 0.7,
+      editor: { kind: "choice", options: [{ value: "CA", label: "California" }, { value: "NY", label: "New York" }] },
+      entries: [
+        { entry: 0, label: "Address 1", value: "CA", display: "California" },
+        { entry: 1, label: "Address 2", value: "NY", display: "New York" },
+      ],
+    },
+    { ref: "#c", key: "employment.description", entry: 0, value: "x", display: "x", source: "model", confidence: 0.6, label: "Duties", editor: { kind: "multiline" } },
   ],
   attachments: [
     {
@@ -42,9 +60,25 @@ const plan: FillPlan = {
 describe("planRows", () => {
   it("shows labels, display values, and a tag for weak or model mappings, then the attachments with their choices", () => {
     expect(planRows(plan)).toEqual([
-      { ref: "#a", label: "First name", value: "Ada", source: "heuristic", tag: "" },
-      { ref: "#b", label: "address.region", value: "California", source: "heuristic", tag: "guess" },
-      { ref: "#c", label: "Duties", value: "x", source: "model", tag: "model" },
+      { ref: "#a", label: "First name", value: "Ada", source: "heuristic", tag: "", edit: { value: "Ada", editor: { kind: "text", type: "text" }, section: "identity", entry: 0, entries: [] } },
+      {
+        ref: "#b",
+        label: "address.region",
+        value: "California",
+        source: "heuristic",
+        tag: "guess",
+        edit: {
+          value: "CA",
+          editor: { kind: "choice", options: [{ value: "CA", label: "California" }, { value: "NY", label: "New York" }] },
+          section: "address",
+          entry: 0,
+          entries: [
+            { entry: 0, label: "Address 1 · California", value: "CA" },
+            { entry: 1, label: "Address 2 · New York", value: "NY" },
+          ],
+        },
+      },
+      { ref: "#c", label: "Duties", value: "x", source: "model", tag: "model", edit: { value: "x", editor: { kind: "multiline" }, section: "employment", entry: 0, entries: [] } },
       {
         ref: "#cv",
         label: "Resume/CV",
@@ -60,6 +94,61 @@ describe("planRows", () => {
         },
       },
     ]);
+  });
+
+  it("tags an edited row and reads a written value as the user sees it", () => {
+    expect(rowTag("model", true)).toBe("edited");
+    expect(rowTag("model", false)).toBe("model");
+    const editor = { kind: "choice" as const, options: [{ value: "CA", label: "California" }] };
+    expect(shownValue(editor, "CA")).toBe("California");
+    expect(shownValue(editor, "TX")).toBe("TX");
+    expect(shownValue({ kind: "text", type: "text" }, "Ada")).toBe("Ada");
+    expect(shownValue(undefined, "Ada")).toBe("Ada");
+  });
+
+  it("switches a section's rows on the same entry together, and unticks one the new entry cannot fill", () => {
+    const rows = [
+      { ref: "#city", section: "address", block: 0, entries: [0, 1], edited: false },
+      { ref: "#street", section: "address", block: 0, entries: [0, 1], edited: false },
+      { ref: "#zip", section: "address", block: 0, entries: [0], edited: false },
+      { ref: "#mail-city", section: "address", block: 1, entries: [0, 1], edited: false },
+      { ref: "#employer", section: "employment", block: 0, entries: [0, 1], edited: false },
+    ];
+    expect(entrySwitch(rows, "#city", 1)).toEqual({ switched: ["#street"], unticked: ["#zip"] });
+    // Back to the first entry: the row it unticked can fill again, so it switches (and is ticked) with the rest.
+    expect(entrySwitch(rows, "#city", 0)).toEqual({ switched: ["#street", "#zip"], unticked: [] });
+    expect(entrySwitch(rows, "#nothing", 1)).toEqual({ switched: [], unticked: [] });
+  });
+
+  it("keeps a form's blocks apart, so two jobs can trade places", () => {
+    const rows = [
+      { ref: "#employer-a", section: "employment", block: 0, entries: [0, 1], edited: false },
+      { ref: "#title-a", section: "employment", block: 0, entries: [0, 1], edited: false },
+      { ref: "#employer-b", section: "employment", block: 1, entries: [0, 1], edited: false },
+      { ref: "#title-b", section: "employment", block: 1, entries: [0, 1], edited: false },
+    ];
+    // Both blocks on the second job for a moment: the next switch still moves only its own block.
+    expect(entrySwitch(rows, "#employer-a", 1)).toEqual({ switched: ["#title-a"], unticked: [] });
+    expect(entrySwitch(rows, "#employer-b", 0)).toEqual({ switched: ["#title-b"], unticked: [] });
+    // A value the user typed stays theirs.
+    const typed = rows.map((row) => (row.ref === "#title-a" ? { ...row, edited: true } : row));
+    expect(entrySwitch(typed, "#employer-a", 1)).toEqual({ switched: [], unticked: [] });
+  });
+
+  it("says there was nothing to fill rather than an empty sentence", () => {
+    expect(fillSummary({ filled: [], failed: [] })).toBe(NOTHING_TO_FILL);
+  });
+
+  it("outlines a row again only when it changes, or now wants scrolling", () => {
+    const shown = { tabId: 7, ref: "#a", scrolled: false };
+    expect(highlightNeeded(null, 7, "#a", false)).toBe(true);
+    expect(highlightNeeded(shown, 7, "#a", false)).toBe(false);
+    expect(highlightNeeded(shown, 7, "#a", true)).toBe(true);
+    expect(highlightNeeded({ ...shown, scrolled: true }, 7, "#a", true)).toBe(false);
+    expect(highlightNeeded(shown, 7, "#b", false)).toBe(true);
+    expect(highlightNeeded(shown, 8, "#a", false)).toBe(true);
+    expect(isEdited("Ada", "Ada")).toBe(false);
+    expect(isEdited("Augusta", "Ada")).toBe(true);
   });
 
   it("names skips for uploads", () => {
@@ -93,6 +182,8 @@ describe("summaries", () => {
       "Filled 1 field and attached 1 file, 1 couldn’t be written.",
     );
     expect(fillButtonText(0)).toBe("Nothing selected");
+    expect(fillButtonText(0, 0, 2)).toBe("Nothing to fill");
+    expect(fillButtonText(1, 0, 2)).toBe("Fill 1 field");
     expect(fillButtonText(3)).toBe("Fill 3 fields");
     expect(fillButtonText(0, 1)).toBe("Attach 1 file");
     expect(fillButtonText(2, 1)).toBe("Fill 2 fields, attach 1 file");

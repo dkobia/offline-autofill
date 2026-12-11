@@ -36,6 +36,7 @@ import {
   answerRows,
   captureSummary,
   plannedValues,
+  writtenAfterFill,
   readAnswersErrorText,
   saveAnswersButtonText,
   savedText,
@@ -59,11 +60,20 @@ import {
   modelErrorText,
   nothingFitsText,
   parseChoiceValue,
+  highlightNeeded,
+  entrySwitch,
+  isEdited,
+  NOTHING_TO_FILL,
   planRows,
+  type EntryOption,
+  type EntryRow,
+  rowTag,
   scanErrorText,
   scanSummary,
   skipText,
   withAssigned,
+  type Highlighted,
+  type PlanRow,
 } from "./plan-view";
 import { SITES_EMPTY, SITES_INTRO, forgottenText, siteRows } from "./sites-view";
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation, type PanelState } from "./panel-state";
@@ -123,6 +133,8 @@ let scan: Extract<ScanResponse, { ok: true }> | null = null;
 let capture: Extract<ReadAnswersResponse, { ok: true }> | null = null;
 /** The refs the fill actually wrote since the last scan, so "Save answers" does not offer the plan's own values back. */
 let filledRefs = new Set<string>();
+/** What the fill wrote where the user edited the value in review, as read back from the page. */
+let writtenValues = new Map<string, string>();
 /** The guard state (one operation at a time; unsaved editor changes); the decisions are in panel-state.ts. */
 let state: PanelState = INITIAL_STATE;
 
@@ -150,8 +162,9 @@ function setBusy(flag: boolean): void {
   for (const button of el.planOutput.querySelectorAll<HTMLButtonElement>("button")) {
     button.disabled = actionDisabled(state, button.dataset.idle === "true");
   }
-  for (const picker of el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key")) {
-    picker.disabled = flag;
+  // Pickers and review values too: a fill writes what they held when it started.
+  for (const control of el.planOutput.querySelectorAll<ValueControl>("select.assign-key, .plan-edit, select.plan-entry")) {
+    control.disabled = flag;
   }
   // The editor too: an edit made while a save is in flight would be overwritten by what the save stores.
   for (const control of el.profileForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>("input, textarea, button")) {
@@ -180,6 +193,9 @@ function showView(viewId: string): void {
     section.hidden = section.id !== viewId;
   }
   el.profileFooter.hidden = viewId !== "profile-view";
+  if (viewId !== "fill-view") {
+    clearPageHighlight();
+  }
   if (viewId === "settings-view") {
     // A fill since the last look may have remembered a site.
     void loadSites();
@@ -316,9 +332,12 @@ async function runScan(): Promise<void> {
   if (!start("scan")) {
     return;
   }
+  clearPageHighlight();
   capture = null;
+  reviewBeforeCapture = undefined;
   scan = null;
   filledRefs = new Set();
+  writtenValues = new Map();
   // Saving answers is the step after a scan: the button appears once the
   // extension has read this page, and goes away while it reads it again.
   el.saveAnswersButton.hidden = true;
@@ -496,25 +515,42 @@ const emptyTemplate = el.planOutput.querySelector(".plan-empty")!.cloneNode(true
  * will attach, which a fill already wrote or failed, and whether "Not
  * recognized" is open. A row new to the plan starts ticked.
  */
-function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false): void {
-  const rows = planRows(response.plan);
-  const ticked = new Map<string, boolean>();
-  const files = new Map<string, string>();
-  const outcomes = new Map<string, "filled" | "failed">();
-  let unmappedOpen = false;
-  if (keep) {
-    for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
-      ticked.set(box.dataset.ref!, box.checked);
-      const row = box.closest(".plan-row");
-      if (row?.classList.contains("filled")) outcomes.set(box.dataset.ref!, "filled");
-      if (row?.classList.contains("failed")) outcomes.set(box.dataset.ref!, "failed");
-    }
-    for (const select of el.planOutput.querySelectorAll<HTMLSelectElement>("select.plan-file[data-ref]")) {
-      files.set(select.dataset.ref!, select.value);
-    }
-    unmappedOpen = el.planOutput.querySelector<HTMLDetailsElement>("details.unmapped-details")?.open ?? false;
+/** What the user did to the review on screen, so a repaint (an assignment, a return from "Save answers") keeps it. */
+interface ReviewSnapshot {
+  ticked: Map<string, boolean>;
+  files: Map<string, string>;
+  outcomes: Map<string, "filled" | "failed">;
+  edits: Map<string, KeptEdit>;
+  unmappedOpen: boolean;
+}
+
+function snapshotReview(): ReviewSnapshot {
+  const review: ReviewSnapshot = { ticked: new Map(), files: new Map(), outcomes: new Map(), edits: new Map(), unmappedOpen: false };
+  for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
+    review.ticked.set(box.dataset.ref!, box.checked);
+    const row = box.closest(".plan-row");
+    if (row?.classList.contains("filled")) review.outcomes.set(box.dataset.ref!, "filled");
+    if (row?.classList.contains("failed")) review.outcomes.set(box.dataset.ref!, "failed");
   }
+  for (const select of el.planOutput.querySelectorAll<HTMLSelectElement>("select.plan-file[data-ref]")) {
+    review.files.set(select.dataset.ref!, select.value);
+  }
+  for (const editor of el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]")) {
+    const entry = el.planOutput.querySelector<HTMLSelectElement>(`select.plan-entry[data-ref="${CSS.escape(editor.dataset.ref!)}"]`);
+    review.edits.set(editor.dataset.ref!, { value: editor.value, planned: editor.dataset.planned ?? "", entry: entry?.value });
+  }
+  review.unmappedOpen = el.planOutput.querySelector<HTMLDetailsElement>("details.unmapped-details")?.open ?? false;
+  return review;
+}
+
+/** The review as the user left it before "Save answers" replaced it, for the way back. */
+let reviewBeforeCapture: ReviewSnapshot | undefined;
+
+function renderPlan(response: Extract<ScanResponse, { ok: true }>, kept?: ReviewSnapshot): void {
+  const rows = planRows(response.plan);
+  const { ticked, files, outcomes, edits, unmappedOpen } = kept ?? { ticked: new Map(), files: new Map(), outcomes: new Map(), edits: new Map(), unmappedOpen: false };
   el.planOutput.replaceChildren();
+  entryOptions.clear();
 
   if (response.modelError) {
     const note = document.createElement("p");
@@ -535,6 +571,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
   for (const row of rows) {
     const label = document.createElement("label");
     label.className = "plan-row";
+    label.dataset.highlightRef = row.ref;
     const outcome = outcomes.get(row.ref);
     if (outcome) label.classList.add(outcome);
     const checkbox = document.createElement("input");
@@ -562,18 +599,24 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
       }
       select.value = files.get(row.ref) ?? row.file.documentId;
       value = select;
+    } else if (row.edit) {
+      value = valueEditor(row, row.edit, edits.get(row.ref));
     } else {
       value = document.createElement("span");
       value.className = "plan-value";
       value.textContent = row.value;
     }
     label.append(checkbox, name, value);
-    if (row.tag) {
-      const tag = document.createElement("span");
-      tag.className = "plan-tag";
-      tag.textContent = row.tag;
-      label.append(tag);
-    }
+    // Always present, so an edit can say so; empty when the mapping is confident and unedited.
+    const tag = document.createElement("span");
+    tag.className = "plan-tag";
+    tag.dataset.source = row.tag;
+    tag.textContent = row.tag;
+    tag.hidden = row.tag === "";
+    label.append(tag);
+    const entries = row.edit && row.edit.entries.length > 1 ? entryPicker(row, row.edit.entries, value as ValueControl, edits.get(row.ref)) : undefined;
+    if (entries) label.append(entries);
+    if (value.classList.contains("plan-edit")) markEdited(value as ValueControl);
     list.append(label);
   }
   el.planOutput.append(list);
@@ -598,11 +641,235 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, keep = false)
     el.planOutput.append(
       detailsList(
         `Skipped (${response.plan.skipped.length})`,
-        response.plan.skipped.map((skip) => `${skip.label ?? skip.key}: ${skipText(skip.reason)}`),
+        response.plan.skipped.map((skip) => ({ text: `${skip.label ?? skip.key}: ${skipText(skip.reason)}`, ref: skip.ref })),
       ),
     );
   }
 }
+
+/** A review value's control: the field's own options, several lines, or one line of the input's type. */
+type ValueControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+/** What a repaint keeps of a row the user touched: the value it holds, the planned value it is compared with, the entry picked. */
+interface KeptEdit {
+  value: string;
+  planned: string;
+  entry: string | undefined;
+}
+
+/**
+ * The planned value as a quiet control the user may change for this fill
+ * only. `data-planned` is what the plan put there (or the entry the user
+ * switched to); the row reads "edited" while the value differs from it.
+ */
+function valueEditor(row: PlanRow, edit: NonNullable<PlanRow["edit"]>, kept: KeptEdit | undefined): ValueControl {
+  let control: ValueControl;
+  if (edit.editor.kind === "choice") {
+    const select = document.createElement("select");
+    for (const choice of edit.editor.options) {
+      const option = document.createElement("option");
+      option.value = choice.value;
+      option.textContent = choice.label || choice.value;
+      select.append(option);
+    }
+    control = select;
+  } else if (edit.editor.kind === "multiline") {
+    const area = document.createElement("textarea");
+    area.rows = 3;
+    control = area;
+  } else {
+    const input = document.createElement("input");
+    input.type = edit.editor.type;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    control = input;
+  }
+  control.className = `plan-value plan-edit plan-edit-${edit.editor.kind}`;
+  control.dataset.ref = row.ref;
+  control.dataset.section = edit.section;
+  control.dataset.block = String(edit.entry);
+  control.dataset.entry = kept?.entry ?? String(edit.entry);
+  entryOptions.set(row.ref, edit.entries);
+  control.dataset.planned = kept?.planned ?? edit.value;
+  setControlValue(control, kept?.value ?? edit.value);
+  control.setAttribute("aria-label", `Value for ${row.label}`);
+  control.disabled = state.busy;
+  const changed = () => {
+    // A new value has not been written yet, whatever the last fill did with the old one.
+    control.closest(".plan-row")?.classList.remove("filled", "failed");
+    markEdited(control);
+    if (isEdited(control.value, control.dataset.planned ?? "")) tickRow(control);
+    // Emptying a row, or filling an emptied one, changes what Fill would write.
+    updateFillButton();
+  };
+  control.addEventListener("input", changed);
+  control.addEventListener("change", changed);
+  return control;
+}
+
+/** The other entries of a repeating section that fill the field; picking one puts its value in the row. */
+function entryPicker(row: PlanRow, entries: NonNullable<PlanRow["edit"]>["entries"], control: ValueControl, kept: KeptEdit | undefined): HTMLSelectElement {
+  const picker = document.createElement("select");
+  picker.className = "plan-entry";
+  picker.dataset.ref = row.ref;
+  picker.setAttribute("aria-label", `Which entry fills ${row.label}`);
+  picker.disabled = state.busy;
+  for (const choice of entries) {
+    const option = document.createElement("option");
+    option.value = String(choice.entry);
+    option.textContent = choice.label;
+    picker.append(option);
+  }
+  picker.value = kept?.entry ?? String(row.edit!.entry);
+  picker.addEventListener("change", () => {
+    const to = Number(picker.value);
+    const { switched, unticked } = entrySwitch(entryRows(), row.ref, to);
+    for (const ref of [row.ref, ...switched]) {
+      switchEntry(ref, to);
+    }
+    for (const ref of unticked) {
+      const box = el.planOutput.querySelector<HTMLInputElement>(`input[type=checkbox][data-ref="${CSS.escape(ref)}"]`);
+      if (box) box.checked = false;
+    }
+    updateFillButton();
+  });
+  return picker;
+}
+
+/**
+ * Puts a value in a review control. A date or number input empties a value
+ * it cannot hold, but that value is what the fill writes, so the control
+ * becomes a text input and shows it rather than nothing.
+ */
+function setControlValue(control: ValueControl, value: string): void {
+  control.value = value;
+  if (control instanceof HTMLInputElement && control.type !== "text" && control.value !== value) {
+    control.type = "text";
+    control.value = value;
+  }
+}
+
+/** Every entry each review row can fill from, by ref, for the rows painted now. */
+const entryOptions = new Map<string, EntryOption[]>();
+
+function entryRows(): EntryRow[] {
+  return Array.from(el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]"), (control) => {
+    const options = entryOptions.get(control.dataset.ref!) ?? [];
+    const block = Number(control.dataset.block);
+    return {
+      ref: control.dataset.ref!,
+      section: control.dataset.section ?? "",
+      block,
+      entries: options.length > 0 ? options.map((option) => option.entry) : [block],
+      edited: isEdited(control.value, control.dataset.planned ?? ""),
+    };
+  });
+}
+
+/** Puts an entry's value in a row: its planned value now, so the row is not "edited", and ticked, as a wish to fill it. */
+function switchEntry(ref: string, to: number): void {
+  const control = el.planOutput.querySelector<ValueControl>(`.plan-edit[data-ref="${CSS.escape(ref)}"]`);
+  if (!control) return;
+  const choice = entryOptions.get(ref)?.find((option) => option.entry === to);
+  if (!choice) {
+    // A row only its own entry fills (no picker): back on that entry, it fills again.
+    if (Number(control.dataset.entry) === to) tickRow(control);
+    return;
+  }
+  const picker = el.planOutput.querySelector<HTMLSelectElement>(`select.plan-entry[data-ref="${CSS.escape(ref)}"]`);
+  if (picker) picker.value = String(to);
+  control.closest(".plan-row")?.classList.remove("filled", "failed");
+  control.dataset.entry = String(to);
+  control.dataset.planned = choice.value;
+  setControlValue(control, choice.value);
+  markEdited(control);
+  tickRow(control);
+}
+
+/** Changing a row's value or entry is a wish to fill it. */
+function tickRow(control: Element): void {
+  const box = control.closest(".plan-row")?.querySelector<HTMLInputElement>("input[type=checkbox]");
+  if (box && !box.checked) {
+    box.checked = true;
+    updateFillButton();
+  }
+}
+
+/** Tags the row "edited" while its value differs from the planned one. */
+function markEdited(control: ValueControl): void {
+  const row = control.closest(".plan-row");
+  const tag = row?.querySelector<HTMLElement>(".plan-tag");
+  const edited = isEdited(control.value, control.dataset.planned ?? "");
+  row?.classList.toggle("edited", edited);
+  if (tag) {
+    tag.textContent = rowTag(tag.dataset.source ?? "", edited);
+    tag.hidden = tag.textContent === "";
+  }
+}
+
+/** The value a row will fill: what its control holds now, else the planned value. */
+function chosenValue(ref: string, planned: string): string {
+  for (const control of el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]")) {
+    if (control.dataset.ref === ref) {
+      return control.value;
+    }
+  }
+  return planned;
+}
+
+// ---- Highlighting the control a row fills ---------------------------------------------
+
+/** The row outlined on the page now; it carries its tab, so clearing never depends on the scan on screen. */
+let highlighted: Highlighted | null = null;
+
+/** Outlines a row's control on the page; a pointer passing over never scrolls, a focus or a click does. */
+function highlightRow(ref: string, scroll: boolean): void {
+  if (!scan || state.busy || !highlightNeeded(highlighted, scan.tabId, ref, scroll)) {
+    return;
+  }
+  highlighted = { tabId: scan.tabId, ref, scrolled: scroll };
+  void platform.sendMessage({ type: "highlight-field", tabId: scan.tabId, ref, scroll }).catch(() => undefined);
+}
+
+function clearPageHighlight(): void {
+  if (!highlighted) {
+    return;
+  }
+  const { tabId } = highlighted;
+  highlighted = null;
+  void platform.sendMessage({ type: "clear-highlight", tabId }).catch(() => undefined);
+}
+
+function rowRef(target: EventTarget | null): string | undefined {
+  return target instanceof Element ? target.closest<HTMLElement>("[data-highlight-ref]")?.dataset.highlightRef : undefined;
+}
+
+// Only rows outline anything: the Fill button and the list headers inside the output are not rows.
+el.planOutput.addEventListener("pointerover", (event) => {
+  const ref = rowRef(event.target) ?? rowRef(document.activeElement);
+  if (ref) highlightRow(ref, false);
+  else clearPageHighlight();
+});
+el.planOutput.addEventListener("focusin", (event) => {
+  const ref = rowRef(event.target);
+  if (ref) highlightRow(ref, true);
+  else clearPageHighlight();
+});
+el.planOutput.addEventListener("click", (event) => {
+  const ref = rowRef(event.target);
+  if (ref) highlightRow(ref, true);
+});
+el.planOutput.addEventListener("pointerleave", () => {
+  // A row still focused: the outline goes back to it, not to the last one hovered.
+  const focused = el.planOutput.contains(document.activeElement) ? rowRef(document.activeElement) : undefined;
+  if (focused) highlightRow(focused, false);
+  else clearPageHighlight();
+});
+el.planOutput.addEventListener("focusout", (event) => {
+  if (!rowRef(event.relatedTarget)) clearPageHighlight();
+});
+// Closing the panel must not leave an outline on the page.
+window.addEventListener("pagehide", clearPageHighlight);
 
 /** "Not recognized", each field with a picker of what the user may assign it. */
 function unmappedList(fields: UnmappedField[], open: boolean): HTMLDetailsElement {
@@ -616,6 +883,7 @@ function unmappedList(fields: UnmappedField[], open: boolean): HTMLDetailsElemen
   for (const field of fields) {
     const item = document.createElement("li");
     item.className = "unmapped-row";
+    item.dataset.highlightRef = field.ref;
     const label = document.createElement("span");
     label.className = "unmapped-label";
     label.textContent = field.label;
@@ -699,14 +967,14 @@ async function runAssign(field: UnmappedField, picker: HTMLSelectElement): Promi
     return;
   }
   scan = next;
-  renderPlan(next, true);
+  renderPlan(next, snapshotReview());
   setRunStatus(assignedText(response, field.label, next));
   const remaining = el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key");
   const target = remaining[Math.min(position, remaining.length - 1)] ?? el.planOutput.querySelector<HTMLElement>("details.unmapped-details summary") ?? document.getElementById("fill-button");
   target?.focus();
 }
 
-function detailsList(summaryText: string, items: string[]): HTMLDetailsElement {
+function detailsList(summaryText: string, items: { text: string; ref?: string }[]): HTMLDetailsElement {
   const details = document.createElement("details");
   details.className = "plan-details";
   const summary = document.createElement("summary");
@@ -714,7 +982,8 @@ function detailsList(summaryText: string, items: string[]): HTMLDetailsElement {
   const ul = document.createElement("ul");
   for (const item of items) {
     const li = document.createElement("li");
-    li.textContent = item;
+    li.textContent = item.text;
+    if (item.ref) li.dataset.highlightRef = item.ref;
     ul.append(li);
   }
   details.append(summary, ul);
@@ -722,18 +991,23 @@ function detailsList(summaryText: string, items: string[]): HTMLDetailsElement {
 }
 
 /** The ticked rows, and which of them are files. */
-function selectedRefs(): { refs: Set<string>; files: Set<string> } {
+function selectedRefs(): { refs: Set<string>; files: Set<string>; emptied: number } {
   const refs = new Set<string>();
   const files = new Set<string>();
+  let emptied = 0;
   for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
-    if (box.checked) {
+    // A ticked row emptied in review fills nothing, so it is not counted or sent.
+    const control = el.planOutput.querySelector<ValueControl>(`.plan-edit[data-ref="${CSS.escape(box.dataset.ref!)}"]`);
+    if (box.checked && control?.value === "") {
+      emptied++;
+    } else if (box.checked) {
       refs.add(box.dataset.ref!);
       if (box.dataset.file) {
         files.add(box.dataset.ref!);
       }
     }
   }
-  return { refs, files };
+  return { refs, files, emptied };
 }
 
 /** The document chosen for an upload row: the select's value when there is one, else the planned document. */
@@ -751,8 +1025,8 @@ function updateFillButton(): void {
   if (!button) {
     return;
   }
-  const { refs, files } = selectedRefs();
-  button.textContent = fillButtonText(refs.size - files.size, files.size);
+  const { refs, files, emptied } = selectedRefs();
+  button.textContent = fillButtonText(refs.size - files.size, files.size, emptied);
   button.dataset.idle = String(refs.size === 0);
   button.disabled = actionDisabled(state, refs.size === 0);
 }
@@ -765,11 +1039,22 @@ async function runFill(): Promise<void> {
   // may replace the plan meanwhile, and a response for a plan that is no
   // longer on screen is dropped rather than painted onto the new one.
   const current = scan;
+  clearPageHighlight();
   const { refs, files } = selectedRefs();
   const requests: FillRequest[] = [
-    ...current.plan.assignments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, value: a.value })),
+    // A row emptied in review (or a date left half typed, which reads as empty) is not a value to fill.
+    ...current.plan.assignments
+      .filter((a) => refs.has(a.ref))
+      .map((a) => ({ ref: a.ref, value: chosenValue(a.ref, a.value) }))
+      .filter((request) => request.value !== ""),
     ...current.plan.attachments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, documentId: chosenDocument(a.ref, a.documentId) })),
   ];
+  if (requests.length === 0) {
+    // Every ticked row was emptied: nothing goes to the page, and nothing is learned from a fill that did not happen.
+    setRunStatus(NOTHING_TO_FILL, "error");
+    return;
+  }
+  const sent = new Set(requests.map((request) => request.ref));
   const button = document.getElementById("fill-button") as HTMLButtonElement | null;
   if (button) {
     button.textContent = "Filling…";
@@ -791,14 +1076,22 @@ async function runFill(): Promise<void> {
   for (const ref of outcome.filled) {
     filledRefs.add(ref);
   }
+  writtenValues = writtenAfterFill(
+    writtenValues,
+    current.plan,
+    requests.map((request) => ("value" in request ? { ref: request.ref, value: request.value } : { ref: request.ref })),
+    outcome.filled,
+  );
   setRunStatus(fillSummary(outcome, files), outcome.filled.length === 0 ? "error" : undefined);
+  const filled = new Set(outcome.filled);
   const failed = new Set(outcome.failed.map((f) => f.ref));
   for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
     const row = box.closest(".plan-row");
-    if (!row || !refs.has(box.dataset.ref!)) {
+    // Only what was sent has an outcome; an emptied row was not written either way.
+    if (!row || !sent.has(box.dataset.ref!)) {
       continue;
     }
-    row.classList.toggle("filled", !failed.has(box.dataset.ref!));
+    row.classList.toggle("filled", filled.has(box.dataset.ref!));
     row.classList.toggle("failed", failed.has(box.dataset.ref!));
   }
   updateFillButton();
@@ -820,7 +1113,7 @@ async function runReadAnswers(): Promise<void> {
   setBusy(true);
   setRunStatus(READING_STATUS);
   // What the fill actually wrote, so a field still holding it is not offered back as an answer.
-  const planned = scan ? plannedValues(scan.plan, filledRefs) : [];
+  const planned = scan ? plannedValues(scan.plan, filledRefs, writtenValues) : [];
   let response: ReadAnswersResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "read-answers", planned })) as ReadAnswersResponse | undefined;
@@ -851,10 +1144,13 @@ async function runReadAnswers(): Promise<void> {
   }
   capture = response;
   setRunStatus(captureSummary(response.candidates));
+  reviewBeforeCapture = snapshotReview();
   renderCapture(response.candidates);
 }
 
 function renderCapture(candidates: AnswerCandidate[]): void {
+  // The review rows go away; their outline goes with them.
+  clearPageHighlight();
   el.planOutput.replaceChildren();
   const intro = document.createElement("p");
   intro.className = "plan-intro";
@@ -937,7 +1233,8 @@ function leaveCapture(): void {
   capture = null;
   if (scan) {
     setRunStatus(scanSummary(scan));
-    renderPlan(scan);
+    renderPlan(scan, reviewBeforeCapture);
+    reviewBeforeCapture = undefined;
   } else {
     setRunStatus(null);
     renderEmpty(false);

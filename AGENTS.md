@@ -18,7 +18,7 @@ packages/
     src/
       profile/     # the key vocabulary (keys.ts), saved answers (answers.ts), and the stored Profile shape (schema.ts)
       documents/   # the document kind vocabulary (kinds.ts) and the stored document shape (store.ts)
-      forms/       # field and upload collection from a Document, stable refs, blocked-field rules, value reading (values.ts)
+      forms/       # field and upload collection from a Document, stable refs, blocked-field rules, value reading (values.ts), the review's outline (highlight.ts)
       mapping/     # heuristics, the model prompts + response parsers, orchestration (resolve.ts, uploads.ts), per-site memory (remembered.ts)
       fill/        # plan (mappings + profile -> values, uploads + documents -> attachments) and execute (write into the DOM)
       capture/     # what the user typed by hand and asked to keep: candidates and where each goes
@@ -66,6 +66,8 @@ Load `dist/chrome` via chrome://extensions (Load unpacked) and `dist/firefox` vi
 2. `resolveMappings(fields, mapper?)` drops blocked and invisible fields, maps what it can with `mapByHeuristics`, and hands only the leftovers to the `FieldMapper` (the local model).
 3. `planFill(fields, mappings, profile)` is the first and only point where profile values appear. It matches select options, shapes dates, and produces a reviewable plan.
 4. The panel shows the plan; the user unticks what they do not want; `applyAssignments` writes the rest through the platform's own value setters and fires the events a keystroke would.
+   In review the user may change a value or pick another entry of a repeating section, for this fill only: `planFill` gives each assignment its `editor` (the field's own options, several lines, or the input's type) and the other `entries` that fill the field, shaped like the planned one; the fill writes what the row holds, and nothing is remembered or stored from it.
+   Hovering a row outlines its control on the page, and focusing or clicking one also scrolls to it (`forms/highlight.ts`, through `highlight-field`, routed to the ref's frame): the outline is the extension's own element, carries only the ref's position, and never touches the control.
    Comboboxes (react-select and kin, flagged `combobox` by the collector) are filled by opening them, typing, and choosing the matching option; a bare write would leave search text and no selection.
    Every write is read back with case and punctuation folded, so a widget that reformats a phone number is still a fill.
    A failed pick retreats (search text cleared, focus released) and sends Escape only while the list is still open: react-select answers Escape on a closed widget by opening it.
@@ -209,6 +211,11 @@ evals/
 - Recorded targets: `lmstudio/google/gemma-4-e4b` (the small model, closest to what most users run) and `ollama/gemma4:26b`.
   Record both when re-recording; add a target only if its gates hold, since CI replays every committed recording.
 - The built-in model (Gemini Nano) runs only inside the browser and is not an eval target; check it by hand on the demo page.
+
+## Design
+
+`DESIGN.md` is the design language for every surface: the family language shared with Moiré and Offline TL;DR (color tokens, type, spacing, hierarchy, the accessibility floor) and this project's own surfaces and expressive element.
+Read it before changing anything a user sees; a UI change that departs from it changes `DESIGN.md` in the same commit, and a change to its family section is made in all three repos.
 
 ## Style
 
