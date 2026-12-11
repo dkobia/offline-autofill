@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { FIXTURE_PASSPHRASE, transferFixture } from "../fixtures.test-util";
+import { ImportError, MAX_BACKUP_BYTES } from "./backup";
+import { detectImport, readImport } from "./detect";
+
+function code(run: () => unknown): string {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof ImportError) return error.code;
+    throw error;
+  }
+  throw new Error("expected an ImportError");
+}
+
+describe("detectImport", () => {
+  it("tells the formats apart by content, whatever the file is called", () => {
+    expect(detectImport(transferFixture("backup.json"), "anything.txt")).toMatchObject({ source: "backup", protected: false });
+    expect(detectImport(transferFixture("backup-protected.json"), "b.json")).toMatchObject({ source: "backup", protected: true });
+    expect(detectImport(transferFixture("resume.json"), "resume.json")).toMatchObject({ source: "json-resume" });
+    expect(detectImport(transferFixture("card-3.vcf"), "card.json")).toMatchObject({ source: "vcard" });
+    expect(detectImport(`﻿${transferFixture("resume.json")}`, "resume.json")).toMatchObject({ source: "json-resume" });
+  });
+
+  it("refuses what it cannot read: too large, damaged JSON, or no known format", () => {
+    expect(code(() => detectImport("x".repeat(MAX_BACKUP_BYTES + 1), "big.json"))).toBe("too-large");
+    expect(code(() => detectImport("{ not json", "backup.json"))).toBe("damaged");
+    expect(code(() => detectImport("hello", "notes.txt"))).toBe("unrecognized");
+    expect(code(() => detectImport("", "empty.json"))).toBe("unrecognized");
+    expect(code(() => detectImport('{"name":"x"}', "other.json"))).toBe("unrecognized");
+    expect(code(() => detectImport("[1,2]", "list.json"))).toBe("unrecognized");
+  });
+});
+
+describe("readImport", () => {
+  it("reads each format into a profile, and a backup's documents too", async () => {
+    expect(await readImport(transferFixture("resume.json"), "resume.json")).toMatchObject({ source: "json-resume", documents: [], refused: [], profile: { identity: { firstName: "Rowan" } } });
+    expect(await readImport(transferFixture("card-4.vcf"), "card.vcf")).toMatchObject({ source: "vcard", documents: [], profile: { contact: { github: "https://github.com/rowanashby" } } });
+    const backup = await readImport(transferFixture("backup.json"), "backup.json");
+    expect(backup.source).toBe("backup");
+    expect(backup.documents).toHaveLength(1);
+  });
+
+  it("asks for a protected backup's passphrase, and opens it with the right one", async () => {
+    const text = transferFixture("backup-protected.json");
+    await expect(readImport(text, "b.json")).rejects.toMatchObject({ code: "needs-passphrase" });
+    await expect(readImport(text, "b.json", "wrong passphrase")).rejects.toMatchObject({ code: "wrong-passphrase" });
+    expect((await readImport(text, "b.json", FIXTURE_PASSPHRASE)).profile.identity).toMatchObject({ firstName: "Rowan" });
+  });
+});

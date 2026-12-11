@@ -996,6 +996,40 @@ select.assign-key {
   margin: 0;
 }
 
+/* ---- Backup and import (profile view) ---- */
+
+.transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Two quiet actions at the top of the profile; each opens its own card beneath. */
+.transfer-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* A section's micro-label inside the import review, like the plan's lists. */
+.import-group {
+  margin: 0;
+  padding: 10px 14px 2px;
+  font: 500 10px/1.6 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.plan-rows + .import-group {
+  border-top: 1px solid var(--line);
+}
+
+/* A change: what is stored now, struck and quiet, before what would replace it. */
+.import-was {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
 /* ---- Documents ---- */
 
 .document-list {

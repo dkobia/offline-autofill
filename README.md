@@ -74,7 +74,7 @@ data, or prompts to a remote host; the manifest requests localhost access only.
 ## Status
 
 Early. The pipeline works end to end and is tested, and the panel has a profile editor, documents, a scan-and-review
-flow, saved answers, passphrase encryption, and settings. Not yet done, in rough order:
+flow, saved answers, passphrase encryption, backup and import, and settings. Not yet done, in rough order:
 
 - Date pickers and custom dropdowns without ARIA combobox roles (ARIA comboboxes such as react-select are filled).
 - Saving an answer from the page's own context menu, one field at a time.
@@ -94,6 +94,19 @@ Off by default. Turn it on under **Settings** with a passphrase of at least 8 ch
   start again.
 - Data stored before you turned encryption on may stay in the browser's storage files on disk until the browser
   compacts them.
+
+## Back up and move your profile
+
+Under **Profile**, **Export** saves your profile to a file, and **Import** reads one back.
+
+- Export makes one JSON file. Documents are left out unless you tick **Include documents**.
+- **Protect with a passphrase** encrypts the file (AES-GCM, PBKDF2-SHA256). It is on by default when encryption is
+  on. The passphrase is not stored anywhere, so keep it: without it the file cannot be opened.
+- An unprotected file is plain text. Anyone with it can read your profile.
+- Import reads a backup, a [JSON Resume](https://jsonresume.org) (`.json`), or a vCard (`.vcf`). It shows what it
+  would add or change first, and saves only what you tick. Entries you already have are skipped, and nothing you
+  have is overwritten unless you tick the change.
+- Import never sends the file anywhere, and the model never sees it.
 
 ## Backends
 

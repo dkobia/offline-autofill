@@ -29,12 +29,15 @@ import {
 } from "@offline-autofill/core";
 import type {
   AddDocumentResponse,
+  ApplyImportResponse,
   ContentRequest,
   DescribeResponse,
+  ExportProfileResponse,
   FillResponse,
   GetProfileResponse,
   ListDocumentsResponse,
   ReadAnswersResponse,
+  ReadImportResponse,
   SaveAnswersResponse,
   AssignFieldResponse,
   ScanResponse,
@@ -47,12 +50,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { BuiltInModel, MessageHandler, Platform } from "../platform/types";
 import { EngineError, type EngineClient } from "./engines";
 import { splitRef } from "./frame-refs";
-import { DOCUMENTS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, startBackground } from "./service";
-import { VAULT_ERASURES_KEY, VAULT_KEY, VAULT_SESSION_KEY } from "./storage-keys";
+import { DOCUMENTS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey, startBackground } from "./service";
+import { DOCUMENT_ORPHANS_KEY, VAULT_ERASURES_KEY, VAULT_KEY, VAULT_SESSION_KEY } from "./storage-keys";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "fixtures");
 
 /** A fixture file name, or literal HTML for one-off pages. */
+/** An authored transfer fixture (fixtures/transfer/) as text. */
+function transferFixture(name: string): string {
+  return readFileSync(join(fixturesDir, "transfer", name), "utf8");
+}
+
 function loadFixture(source: string): Document {
   const html = source.startsWith("<") ? source : readFileSync(join(fixturesDir, source), "utf8");
   return parseHTML(html).document as unknown as Document;
@@ -929,6 +937,200 @@ describe("saved answers after a fill", () => {
   });
 });
 
+describe("backup and import", () => {
+  const EXPORT_PASSPHRASE = "an export passphrase";
+
+  async function stocked(): Promise<Harness> {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-settings", settings });
+    await h.send({ type: "save-profile", profile: { ...profile, answers: [{ id: "a1", question: "Desired salary", answer: "£90,000" }] } });
+    const added = (await h.send({ type: "add-document", document: cv })) as AddDocumentResponse;
+    if (!added.ok) throw new Error(added.message);
+    return h;
+  }
+
+  async function exported(h: Harness, message: object): Promise<Extract<ExportProfileResponse, { ok: true }>> {
+    const response = (await h.send({ type: "export-profile", ...message })) as ExportProfileResponse;
+    if (!response.ok) throw new Error(response.message);
+    return response;
+  }
+
+  async function proposal(h: Harness, message: object): Promise<Extract<ReadImportResponse, { ok: true }>> {
+    const response = (await h.send({ type: "read-import", ...message })) as ReadImportResponse;
+    if (!response.ok) throw new Error(response.message);
+    return response;
+  }
+
+  function expectNoModel(h: Harness): void {
+    expect(h.engine.mapFields).not.toHaveBeenCalled();
+    expect(h.engine.mapUploads).not.toHaveBeenCalled();
+    expect(h.engine.summarizeForm).not.toHaveBeenCalled();
+  }
+
+  it("exports the profile alone by default, named by the date, and asks the page nothing", async () => {
+    const h = await stocked();
+    const file = await exported(h, { includeDocuments: false });
+    expect(file.fileName).toMatch(/^offline-autofill-\d{4}-\d{2}-\d{2}\.json$/);
+    const parsed = JSON.parse(file.text) as Record<string, unknown>;
+    expect(parsed).toMatchObject({ format: "offline-autofill-backup", version: 1, profile: { identity: { firstName: "Ada" }, answers: [{ question: "Desired salary" }] } });
+    expect("documents" in parsed).toBe(false);
+    expect(file.text).not.toContain("cv.pdf");
+    expect(h.reads.count).toBe(0);
+    expect(h.writes).toEqual([]);
+    expectNoModel(h);
+  });
+
+  it("round-trips a protected backup with documents into another browser, through review", async () => {
+    const h = await stocked();
+    const file = await exported(h, { includeDocuments: true, passphrase: EXPORT_PASSPHRASE });
+    for (const secret of ['"Ada"', "Lovelace", "ada@example.com", "£90,000", "cv.pdf", cv.data, EXPORT_PASSPHRASE]) {
+      expect(file.text).not.toContain(secret);
+    }
+    // The passphrase is used for the file and kept nowhere.
+    expect(JSON.stringify([...h.storage, ...h.session])).not.toContain(EXPORT_PASSPHRASE);
+
+    const other = harness("contact-form.html");
+    expect(await other.send({ type: "read-import", text: file.text, fileName: file.fileName })).toMatchObject({ ok: false, error: "needs-passphrase" });
+    expect(await other.send({ type: "read-import", text: file.text, fileName: file.fileName, passphrase: "not the one" })).toMatchObject({ ok: false, error: "wrong-passphrase" });
+    const read = await proposal(other, { text: file.text, fileName: file.fileName, passphrase: EXPORT_PASSPHRASE });
+    expect(read.source).toBe("backup");
+    expect(read.items.map((item) => item.id)).toEqual([
+      "field:identity.firstName",
+      "field:identity.lastName",
+      "field:contact.email",
+      "entry:address:0",
+      "answer:0",
+      "document:0",
+    ]);
+    // Reading wrote nothing.
+    expect(other.storage.has(PROFILE_KEY)).toBe(false);
+    expect(other.storage.has(DOCUMENTS_KEY)).toBe(false);
+
+    const applied = (await other.send({ type: "apply-import", chosen: read.items })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true, outcome: { added: 5, changed: 0, skipped: 0, documents: 1 } });
+    const { profile: stored } = (await other.send({ type: "get-profile" })) as GetProfileResponse;
+    expect(stored).toMatchObject({ identity: { firstName: "Ada", lastName: "Lovelace" }, answers: [{ question: "Desired salary", answer: "£90,000" }] });
+    const { documents } = (await other.send({ type: "list-documents" })) as ListDocumentsResponse;
+    expect(documents).toEqual([expect.objectContaining({ fileName: "cv.pdf", kind: "resume", description: "Tailored" })]);
+    expect(other.storage.get(documentDataKey(documents[0]!.id))).toBe(cv.data);
+    expect(other.storage.get(DOCUMENT_ORPHANS_KEY)).toEqual([]);
+
+    // The same file again proposes nothing: every entry and the document are already there.
+    expect((await proposal(other, { text: file.text, fileName: file.fileName, passphrase: EXPORT_PASSPHRASE })).items).toEqual([]);
+    expectNoModel(h);
+    expectNoModel(other);
+  });
+
+  it("refuses an export passphrase shorter than eight characters, and writes nothing", async () => {
+    const h = await stocked();
+    const before = new Map(h.storage);
+    expect(await h.send({ type: "export-profile", includeDocuments: false, passphrase: "short" })).toMatchObject({ ok: false, error: "weak-passphrase" });
+    expect(h.storage).toEqual(before);
+  });
+
+  it("never writes a file import would refuse for its size", async () => {
+    const h = harness("contact-form.html");
+    // Five documents at the 10 MB cap: over 60 MB once base64.
+    const big = btoa("x".repeat(3 * 1024)).repeat(1024 * 10 / 3);
+    const index = Array.from({ length: 5 }, (_, n) => ({ id: `d${n}`, kind: "resume", description: "", fileName: `cv${n}.pdf`, mimeType: "application/pdf", size: (big.length * 3) / 4, addedAt: "2026-01-01T00:00:00.000Z" }));
+    h.storage.set(DOCUMENTS_KEY, index);
+    for (const entry of index) h.storage.set(documentDataKey(entry.id), big);
+    await h.send({ type: "save-profile", profile });
+    expect(await h.send({ type: "export-profile", includeDocuments: true })).toMatchObject({ ok: false, error: "too-large" });
+    expect(await h.send({ type: "export-profile", includeDocuments: false })).toMatchObject({ ok: true });
+  });
+
+  it("proposes a JSON Resume and a vCard against the stored profile, and merges only what is ticked", async () => {
+    const h = await stocked();
+    const resume = await proposal(h, { text: transferFixture("resume.json"), fileName: "resume.json" });
+    expect(resume.source).toBe("json-resume");
+    const lastName = resume.items.find((item) => item.id === "field:identity.lastName");
+    expect(lastName).toMatchObject({ value: "Ashby", current: "Lovelace" });
+    const chosen = resume.items.filter((item) => item.kind === "entry" && item.section === "employment");
+    const applied = (await h.send({ type: "apply-import", chosen })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true, outcome: { added: 3, changed: 0, documents: 0 } });
+    const { profile: stored } = (await h.send({ type: "get-profile" })) as GetProfileResponse;
+    expect(stored.identity).toEqual({ firstName: "Ada", lastName: "Lovelace" });
+    expect(stored.employment.map((job) => job.employer)).toEqual(["Halden Cartography", "Brightwater Analytics", "Corner Bookshop"]);
+
+    const card = await proposal(h, { text: transferFixture("card-3.vcf"), fileName: "rowan.vcf" });
+    expect(card.source).toBe("vcard");
+    // Halden Cartography is stored now: the card's job says nothing new... except its title.
+    expect(card.items.filter((item) => item.kind === "entry" && item.section === "employment")).toHaveLength(1);
+    expectNoModel(h);
+  });
+
+  it("answers what it cannot read with a code, and writes nothing", async () => {
+    const h = await stocked();
+    const before = new Map(h.storage);
+    expect(await h.send({ type: "read-import", text: "hello", fileName: "notes.txt" })).toMatchObject({ ok: false, error: "unrecognized" });
+    expect(await h.send({ type: "read-import", text: "{ broken", fileName: "backup.json" })).toMatchObject({ ok: false, error: "damaged" });
+    expect(await h.send({ type: "read-import", text: '{"format":"offline-autofill-backup","version":9,"profile":{}}', fileName: "b.json" })).toMatchObject({ ok: false, error: "newer-version" });
+    expect(await h.send({ type: "read-import", fileName: "missing.json" })).toMatchObject({ ok: false, error: "unrecognized" });
+    expect(h.storage).toEqual(before);
+  });
+
+  it("skips a document already stored, by its bytes, and one the file damaged", async () => {
+    const h = await stocked();
+    const file = await exported(h, { includeDocuments: true });
+    expect((await proposal(h, { text: file.text, fileName: file.fileName })).items).toEqual([]);
+    const forged = [
+      { id: "document:0", kind: "document", document: { ...cv, id: "x", size: 13, addedAt: "2026-01-01T00:00:00.000Z" } },
+      { id: "document:1", kind: "document", document: { ...cv, id: "y", fileName: "broken.pdf", data: "not base64!" } },
+    ];
+    const applied = (await h.send({ type: "apply-import", chosen: forged })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true, outcome: { documents: 0, skipped: 2 } });
+    expect(((await h.send({ type: "list-documents" })) as ListDocumentsResponse).documents).toHaveLength(1);
+  });
+
+  it("keeps the merged profile and leaves no bytes behind when the documents cannot be stored", async () => {
+    const source = await stocked();
+    const file = await exported(source, { includeDocuments: true });
+    const h = harness("contact-form.html");
+    const read = await proposal(h, { text: file.text, fileName: file.fileName });
+    h.failWrites.add(DOCUMENTS_KEY);
+    const applied = (await h.send({ type: "apply-import", chosen: read.items })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true, outcome: { documents: 0 }, documents: [] });
+    expect(applied.ok && applied.error).toMatch(/^Couldn’t store the documents/);
+    expect((h.storage.get(PROFILE_KEY) as { identity: unknown }).identity).toEqual({ firstName: "Ada", lastName: "Lovelace" });
+    expect([...h.storage.keys()].filter((key) => key.startsWith("document:"))).toEqual([]);
+    expect(h.storage.get(DOCUMENT_ORPHANS_KEY)).toEqual([]);
+  });
+
+  it("serializes imports with every other profile write, so two at once both land", async () => {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-profile", profile });
+    const field = (key: string, value: string) => ({ id: `field:${key}`, kind: "field", key, value });
+    await Promise.all([
+      h.send({ type: "apply-import", chosen: [field("contact.website", "https://ada.example")] }),
+      h.send({ type: "apply-import", chosen: [field("contact.github", "https://github.com/ada")] }),
+      h.send({ type: "save-answers", chosen: [{ ref: "#q", label: "Notice period", question: "Notice period", value: "One month", multiline: false, target: { kind: "answer" } }] }),
+    ]);
+    const { profile: stored } = (await h.send({ type: "get-profile" })) as GetProfileResponse;
+    expect(stored.contact).toMatchObject({ website: "https://ada.example", github: "https://github.com/ada" });
+    expect(stored.answers.map((a) => a.question)).toEqual(["Notice period"]);
+  });
+
+  it("imports into an encrypted store without writing anything in the clear, and exports from it plain only when asked", async () => {
+    const h = await stocked();
+    await h.send({ type: "vault-enable", passphrase: "correct horse" });
+    const read = await proposal(h, { text: transferFixture("backup-protected.json"), fileName: "b.json", passphrase: "correct horse battery" });
+    const applied = (await h.send({ type: "apply-import", chosen: read.items })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true, outcome: { documents: 1 } });
+    for (const [key, value] of h.storage) {
+      if (![SETTINGS_KEY, VAULT_KEY, DOCUMENT_ORPHANS_KEY].includes(key)) expect(isEnvelope(value), key).toBe(true);
+    }
+    const raw = JSON.stringify([...h.storage].filter(([key, value]) => key !== VAULT_KEY && !isEnvelope(value)));
+    for (const secret of ["Rowan", "Ashby", "rowan-ashby-resume.pdf", "correct horse battery"]) {
+      expect(raw).not.toContain(secret);
+    }
+    const plain = await exported(h, { includeDocuments: true });
+    expect(plain.text).toContain("rowan-ashby-resume.pdf");
+    const sealed = await exported(h, { includeDocuments: true, passphrase: EXPORT_PASSPHRASE });
+    expect(sealed.text).not.toContain("rowan-ashby-resume.pdf");
+  });
+});
+
 describe("frames", () => {
   // A careers page: the job description in the top frame, the application
   // form embedded from the applicant tracking system in a frame of its own.
@@ -1599,6 +1801,11 @@ describe("encryption at rest", () => {
       { type: "list-site-mappings" },
       { type: "clear-site-mappings" },
       { type: "clear-site-mappings", host: "jobs.example.com" },
+      { type: "export-profile", includeDocuments: true },
+      { type: "export-profile", includeDocuments: false, passphrase: "an export passphrase" },
+      { type: "read-import", text: transferFixture("backup.json"), fileName: "backup.json" },
+      { type: "read-import", text: "not even a file", fileName: "x.txt" },
+      { type: "apply-import", chosen: [{ id: "field:contact.website", kind: "field", key: "contact.website", value: "https://ada.example" }] },
     ];
     for (const request of requests) {
       expect(await h.send(request), request.type).toEqual({ locked: true });

@@ -24,6 +24,7 @@ packages/
       capture/     # what the user typed by hand and asked to keep: candidates and where each goes
       summary/     # what the form is: page context + rules outline, and the model prompt + parser
       vault/       # encryption at rest: the passphrase-wrapped data key and the sealed record envelope (WebCrypto only)
+      transfer/    # backup and import: the backup file (backup.ts), JSON Resume and vCard readers, detection, and the reviewed merge (merge.ts)
   extension/
     platform/      # the only files that differ per browser, behind the Platform interface (storage, messaging, frames, the built-in model)
     background/    # settings, stored profile and documents (through the vault), engine clients, scan/fill orchestration
@@ -100,6 +101,15 @@ The capture path runs the fill pipeline backwards, on request only.
 The background runs `proposeAnswers` (`capture/candidates.ts`): the built-in heuristics and what the fill actually wrote (the panel sends the filled refs and their displayed values) decide which fields are new and where each would go (a new saved answer, an update to one asking the same question, or an empty built-in key the rules recognized).
 The panel lists the candidates ticked; `applyAnswers` saves the ticked ones into the stored profile under the profile lock and reports what changed.
 Saved answers are then keys: `answer.<id>`, described by their question, matched by the heuristics on whole-label equality (and sentence-length containment as a guess) before the patterns run, and offered to the model beside the built-in keys.
+"Save answers" needs no scan: a new user can fill a form by hand and start a profile from it.
+With a scan on screen, the answers must come from the page that was scanned (its plan says which values were the extension's own); a read from another tab drops the scan and asks again.
+
+Backup and import (`transfer/`) move the profile between browsers and start one from a file, on request only and never through a model.
+`export-profile` reads the profile (and the documents, only when the user ticks them) through the Vault and returns a file the panel saves with a Blob and an `<a download>`: plain JSON (`buildBackup`), or, with "Protect with a passphrase" (on by default while encryption is on), sealed whole by `sealBackup` with AES-GCM under a key PBKDF2-SHA256 derives from the export passphrase (`vault/crypto.ts`, the format and version as additional authenticated data).
+An export larger than an import would accept (`MAX_BACKUP_BYTES`, 60 MB, under the browser's message limit) is refused, never written.
+`read-import` detects the file (`detectImport`: a backup, plain or protected, a JSON Resume, or a vCard, first card only), reads it into the profile's own shape (`normalizeProfile`; months `YYYY-MM`, the birth date `YYYY-MM-DD`, a date with no month dropped rather than invented), and answers `proposeImport`'s items: a single field to add or change (both shown), a repeating entry to add unless one already covers it, a saved answer by its question, a document unless one with the same name, size, and bytes is stored.
+The background holds nothing between the two steps; the panel shows the review and sends back what the user ticked.
+`apply-import` runs `applyImport` under the profile lock, applying an item only while what it was proposed against still holds (a field still holds the value shown, an entry is still missing), so repeating entries are added and never overwrite; then it stores the ticked documents under the document lock through the intent and orphan protocol, with new ids.
 
 ## Invariants
 
@@ -134,6 +144,11 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   They are collected apart (`forms/uploads.ts`), mapped to document kinds, never to profile keys, and receive only stored documents the user reviewed; document content never feeds a text field.
   Visibility is not required of a file input (application systems hide the real control behind a styled button); disabled ones are skipped.
   An upload whose label reads as an identity document, card, or bank paper is blocked like the matching fields.
+- An import is reviewed before anything is written: `read-import` only proposes, and `apply-import` stores only the items the user ticked, re-checked against the stored profile under its lock.
+  An imported file never reaches a model or a prompt, and the parsers (`transfer/`) are rules-only and hand-written.
+  An export passphrase is never stored, logged, or put in an error, like the vault's; it travels only in the panel's message to the background, which uses it for that one file.
+  A wrong one is told only by the decryption failing.
+  Export and import are protected requests: while locked they answer `{ locked: true }`, and the panel refuses both while the editor holds unsaved changes.
 - Blocked fields are never filled and never offered to the model: passwords, one-time codes, payment cards, bank accounts, government identifiers (`forms/sensitivity.ts`).
   Signals only escalate; page markup cannot launder a sensitive field into a harmless one.
   The summary prompt names only the kinds of blocked fields ("a password"), never the fields, and the outline's blocked list is rules-only so a page cannot talk the summary out of it.
@@ -196,6 +211,8 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The fake has session storage and a clock (`clock.now`), and the background runs with few PBKDF2 iterations; the "encryption at rest" block asserts on the raw fake storage that no value, document name, document byte, remembered site, or passphrase is stored while encryption is on.
   A migration started while a save's write is held (`migrateDuringSave`) proves the locks hold: without them the migration writes the old record back; failing writes (`failWrites`) cover the retry and the unfinished migration finished at the next use.
   Ciphertext is random base64 and now and then holds a short word, so a search for a secret skips sealed values or quotes the word as JSON holds it.
+  The "backup and import" block covers the export (plain, protected, too large, a weak passphrase), the round trip into another harness through review, JSON Resume and vCard proposals, the error codes, duplicate and damaged documents, a document store that fails after the profile merged, imports racing other profile writes, and an import into an encrypted store; no engine is called in any of it.
+  `core/src/transfer/` is tested against the authored samples in `fixtures/transfer/` (a JSON Resume, vCard 3.0 and 4.0, a plain and a protected backup; see its README), never a real person's file.
   `background/vault.test.ts` covers the Vault alone (auto-lock, `status` and `locksAt`, the lock-versus-read race, half-migrated stores, resuming without counting a use), and `core/src/vault/crypto.test.ts` the crypto.
   The fake tab can have subframes (`frames`, a fixture per frame id) and frames that never answer (`deadFrames`); the "frames" block covers a form embedded in a frame, a page split across frames, and a dead frame.
   `fixtures/screening-questions.html` is the capture fixture; `answered.test-util.ts` fills it in the way a person would (live values, not attributes).
@@ -204,9 +221,10 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The PDFs in `demo/documents/` are rendered from `demo/documents/src/` by `scripts/render-demo-documents.sh`.
 - Behavior changes require new or updated tests.
 - Exercise per-browser code through the `Platform` interface; don't mock `chrome.*` / `browser.*` inline.
-- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`) with tests; `main.ts` only renders and wires.
+- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`, `transfer-view.ts`) with tests; `main.ts` only renders and wires.
   `vault-view.ts` decides which view shows while locked (the unlock view in place of Fill, Profile, and Documents; Settings stays reachable), the Encryption section for each state, how the panel follows a vault change (`vaultEffects`) and whether an answer still applies (`answerApplies`), the passphrase checks and which field an error belongs beside, where focus goes after each request, when to ask for the status again, and the auto-lock choices.
-  `panel-state.ts` decides which operation may start (one at a time; no answer read or save while the profile editor has unsaved changes) and when action buttons are disabled.
+  `transfer-view.ts` decides the export form (protection's default, the warning when unprotected, the passphrase checks), where an import error shows (the passphrase form, beside the field, or the status line), and the import review's groups, rows, and texts.
+  `panel-state.ts` decides which operation may start (one at a time; no answer read or save, export, or import while the profile editor has unsaved changes) and when action buttons are disabled.
 
 ## Evals
 

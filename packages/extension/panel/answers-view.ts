@@ -28,8 +28,19 @@ export interface AnswerRow {
 export const NOTHING_TO_SAVE = "Nothing new to save on this page.";
 export const CAPTURE_INTRO = "What you typed into this form. Tick what to keep; nothing is saved until you do.";
 export const READING_STATUS = "Reading what you typed…";
-export const DIFFERENT_PAGE = "This is a different page from the one you scanned. Scan it first.";
+export const DIFFERENT_PAGE = "This is a different page from the one you scanned. Scan it, or click Save answers again to read it on its own.";
 export const PROFILE_UNSAVED = "Save your profile changes first, so saving answers does not lose them.";
+
+/**
+ * The fill view's empty state. With nothing stored yet a scan has nothing
+ * to fill from, so it says how to start: save what a form was filled with
+ * by hand (no scan needed), or import a file.
+ */
+export function fillEmptyText(hasData: boolean): string {
+  return hasData
+    ? "Scan a page to see which of its fields can be filled from your profile."
+    : "Your profile is empty. Fill in a form by hand and click Save answers to start it, or import a file in Profile.";
+}
 
 /** Where a candidate would be kept, as a short tag. */
 export function targetTag(target: CandidateTarget): string {

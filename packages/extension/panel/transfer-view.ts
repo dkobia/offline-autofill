@@ -1,0 +1,245 @@
+// Pure view-model for backing up and importing the profile: the export
+// form (what it offers, the warning an unprotected file gets, the
+// passphrase checks), the import review (rows grouped by section, tagged
+// add or change, the button's count), and every sentence either says,
+// with where each error goes. No DOM, so each decision is unit tested;
+// main.ts renders and wires.
+
+import {
+  MAX_BACKUP_BYTES,
+  PROFILE_SECTIONS,
+  documentKindSpec,
+  fieldSpec,
+  importItemSection,
+  sectionSpec,
+  type ImportErrorCode,
+  type ImportItem,
+  type ImportOutcome,
+  type ImportSource,
+  type RefusedDocument,
+  type SectionValues,
+} from "@offline-autofill/core";
+import type { ExportErrorCode, VaultState } from "@offline-autofill/shared";
+import { formatSize } from "./documents-view";
+import type { Operation } from "./panel-state";
+import { passphraseProblem, type FieldProblem } from "./vault-view";
+
+/** What the file input offers; the content decides, so a renamed file still reads. */
+export const IMPORT_ACCEPT = ".json,.vcf,application/json,text/vcard,text/x-vcard";
+
+export const EXPORT_INTRO = "Save your profile to a file you keep, to restore it or move it to another browser.";
+export const IMPORT_INTRO = "What this file would add or change. Tick what to keep; nothing is saved until you import.";
+export const IMPORT_PASSPHRASE_HINT = "This backup is protected. Enter the passphrase it was exported with.";
+export const NOTHING_TO_IMPORT = "Nothing new to import: your profile already holds everything in this file.";
+export const READING_FILE = "Reading the file…";
+export const EXPORTING = "Preparing the file…";
+export const IMPORTING = "Importing…";
+
+/** Protection is offered on by default when the profile itself is encrypted: a backup should not be the weak copy. */
+export function protectByDefault(state: VaultState): boolean {
+  return state !== "off";
+}
+
+export interface ExportFormView {
+  /** The passphrase-twice fields. */
+  showPassphrase: boolean;
+  /** Said plainly when the file is not protected; null when it is. */
+  warning: string | null;
+}
+
+export function exportFormView({ protect, includeDocuments }: { protect: boolean; includeDocuments: boolean }): ExportFormView {
+  return {
+    showPassphrase: protect,
+    warning: protect ? null : includeDocuments ? "Anyone with this file can read your profile and documents." : "Anyone with this file can read your profile.",
+  };
+}
+
+/** What is wrong with the export's passphrase, and in which field, or null; none is asked for an unprotected file. */
+export function exportProblem(protect: boolean, passphrase: string, again: string): FieldProblem | null {
+  return protect ? passphraseProblem(passphrase, again) : null;
+}
+
+/** Where an export failure is shown: a weak passphrase beside its field, anything else on the status line. */
+export function exportErrorField(error: ExportErrorCode): "passphrase" | null {
+  return error === "weak-passphrase" ? "passphrase" : null;
+}
+
+export function exportDoneText(fileName: string, protect: boolean): string {
+  return protect
+    ? `Saved ${fileName}. Importing it needs its passphrase, which isn’t stored anywhere.`
+    : `Saved ${fileName}. Keep it somewhere safe: anyone with it can read it.`;
+}
+
+/** Why a picked file is refused before it is read, or null. */
+export function importFileProblem(size: number): string | null {
+  if (size <= 0) {
+    return "That file is empty.";
+  }
+  if (size > MAX_BACKUP_BYTES) {
+    return `That file is too big. Files up to ${MAX_BACKUP_BYTES / 1024 / 1024} MB can be imported.`;
+  }
+  return null;
+}
+
+/**
+ * Where an import failure goes: a protected backup without a passphrase
+ * asks for one (no error yet), a wrong one is an error beside that field,
+ * and anything else ends the import with the reason on the status line.
+ */
+export function importErrorPlace(error: ImportErrorCode): "ask" | "passphrase" | "status" {
+  switch (error) {
+    case "needs-passphrase":
+      return "ask";
+    case "wrong-passphrase":
+      return "passphrase";
+    case "unrecognized":
+    case "too-large":
+    case "damaged":
+    case "newer-version":
+      return "status";
+  }
+}
+
+/** Why a transfer cannot start while the editor holds unsaved changes. */
+export function unsavedText(operation: Extract<Operation, "export" | "read-import" | "apply-import">): string {
+  return operation === "export" ? "Save your profile changes first, so the backup includes them." : "Save your profile changes first, so importing doesn’t lose them.";
+}
+
+const SOURCE_LABELS: Record<ImportSource, string> = {
+  backup: "From an Offline Autofill backup",
+  "json-resume": "From a JSON Resume",
+  vcard: "From a vCard",
+};
+
+export type ImportTag = "add" | "change";
+
+export interface ImportRow {
+  id: string;
+  /** The field, the entry's first value, the question, or the file name. */
+  label: string;
+  /** What would be stored, on one line. */
+  value: string;
+  /** The whole value, for the row's title, where one line cuts it. */
+  full: string;
+  /** What is stored now, struck through beside the new value; only for a change. */
+  current?: string;
+  tag: ImportTag;
+}
+
+export interface ImportGroup {
+  id: string;
+  label: string;
+  rows: ImportRow[];
+}
+
+/** The first field that names an entry, and its other values in the editor's order. */
+const ENTRY_NAME: Record<"address" | "education" | "employment", string> = {
+  address: "line1",
+  education: "institution",
+  employment: "employer",
+};
+
+function entryRow(section: "address" | "education" | "employment", values: SectionValues): { label: string; value: string; full: string } {
+  const fields = sectionSpec(section).fields.map((field) => field.id).filter((field) => values[field] !== undefined);
+  const named = values[ENTRY_NAME[section]] !== undefined ? ENTRY_NAME[section] : fields[0]!;
+  const rest = fields.filter((field) => field !== named);
+  const short = rest.filter((field) => field !== "description").map((field) => values[field]!);
+  return {
+    label: values[named]!,
+    value: short.join(" · ") || oneLine(values.description ?? ""),
+    full: rest.map((field) => values[field]!).join("\n"),
+  };
+}
+
+/**
+ * Several lines on one, the breaks as spaces: a change to an answer's later
+ * lines must show, and its first line alone would read as no change at all.
+ */
+function oneLine(text: string): string {
+  return text.replace(/\s*\n\s*/g, " ");
+}
+
+function rowOf(item: ImportItem): ImportRow {
+  const tag: ImportTag = "current" in item && item.current !== undefined ? "change" : "add";
+  switch (item.kind) {
+    case "field": {
+      const row: ImportRow = { id: item.id, label: fieldSpec(item.key).label, value: item.value, full: item.value, tag };
+      if (item.current !== undefined) row.current = item.current;
+      return row;
+    }
+    case "entry":
+      return { id: item.id, ...entryRow(item.section, item.values), tag };
+    case "answer": {
+      const row: ImportRow = { id: item.id, label: item.question, value: oneLine(item.answer), full: item.answer, tag };
+      if (item.current !== undefined) row.current = oneLine(item.current);
+      return row;
+    }
+    case "document": {
+      const facts = `${documentKindSpec(item.document.kind).label} · ${formatSize(item.document.size)}`;
+      return { id: item.id, label: item.document.fileName, value: facts, full: facts, tag };
+    }
+  }
+}
+
+/** The review: rows grouped by section in the editor's order, then saved answers, then documents. Empty groups are left out. */
+export function importGroups(items: readonly ImportItem[]): ImportGroup[] {
+  const order: { id: string; label: string }[] = [
+    ...PROFILE_SECTIONS.map((section) => ({ id: section.id as string, label: section.label as string })),
+    { id: "answers", label: "Saved answers" },
+    { id: "documents", label: "Documents" },
+  ];
+  return order
+    .map(({ id, label }) => ({ id, label, rows: items.filter((item) => importItemSection(item) === id).map(rowOf) }))
+    .filter((group) => group.rows.length > 0);
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+export function importButtonText(count: number): string {
+  return count === 0 ? "Nothing selected" : `Import ${plural(count, "item")}`;
+}
+
+/** Documents a backup held that are left out, and why, or null when none were. */
+export function refusedText(refused: readonly RefusedDocument[]): string | null {
+  if (refused.length === 0) {
+    return null;
+  }
+  const parts = refused.map(({ fileName, reason }) => `${fileName} (${reason === "too-large" ? "over 10 MB" : "damaged"})`);
+  return `Left out: ${parts.join(", ")}.`;
+}
+
+/** The status line while the review shows: where it came from, what it would do, and what it leaves out. */
+export function importSummary(source: ImportSource, items: readonly ImportItem[], refused: readonly RefusedDocument[]): string {
+  const changes = items.filter((item) => "current" in item && item.current !== undefined).length;
+  const parts = [`${items.length - changes} to add`];
+  if (changes > 0) {
+    parts.push(`${changes} to change`);
+  }
+  const left = refusedText(refused);
+  return `${SOURCE_LABELS[source]}: ${parts.join(" · ")}.${left ? ` ${left}` : ""}`;
+}
+
+/** The status line when a file holds nothing new. */
+export function nothingToImportText(refused: readonly RefusedDocument[]): string {
+  const left = refusedText(refused);
+  return left ? `${NOTHING_TO_IMPORT} ${left}` : NOTHING_TO_IMPORT;
+}
+
+/** After an import: what changed, as the background counted it. */
+export function importedText(outcome: ImportOutcome & { documents: number }): string {
+  const items = outcome.added + outcome.changed;
+  const parts: string[] = [];
+  if (items > 0) {
+    parts.push(plural(items, "item"));
+  }
+  if (outcome.documents > 0) {
+    parts.push(plural(outcome.documents, "document"));
+  }
+  const done = parts.length > 0 ? `Imported ${parts.join(" and ")}.` : "Nothing was imported.";
+  if (outcome.skipped === 0) {
+    return done;
+  }
+  return `${done} ${plural(outcome.skipped, "item")} had changed since the review or ${outcome.skipped === 1 ? "was" : "were"} already there, and ${outcome.skipped === 1 ? "was" : "were"} left alone.`;
+}

@@ -1,0 +1,69 @@
+{
+  "format": "offline-autofill-backup",
+  "version": 1,
+  "exportedAt": "2026-12-01T09:30:00.000Z",
+  "profile": {
+    "version": 1,
+    "identity": {
+      "firstName": "Rowan",
+      "lastName": "Ashby",
+      "dateOfBirth": "1987-02-14"
+    },
+    "contact": {
+      "email": "rowan.ashby@example.com",
+      "phone": "+44 20 7946 0321",
+      "github": "https://github.com/rowanashby"
+    },
+    "address": [
+      {
+        "line1": "27 Quillon Lane",
+        "line2": "Flat 2",
+        "city": "London",
+        "postalCode": "N1 9GU",
+        "country": "United Kingdom"
+      }
+    ],
+    "education": [
+      {
+        "institution": "Westmere College",
+        "degree": "Bachelor of Science",
+        "fieldOfStudy": "Mathematics",
+        "startDate": "2013-09",
+        "endDate": "2017-06"
+      }
+    ],
+    "employment": [
+      {
+        "employer": "Halden Cartography",
+        "title": "Senior Data Engineer",
+        "startDate": "2021-04",
+        "description": "Owns the map data pipeline."
+      }
+    ],
+    "answers": [
+      {
+        "id": "a1b2c3d4",
+        "question": "Desired salary",
+        "answer": "£85,000"
+      },
+      {
+        "id": "e5f6a7b8",
+        "question": "Why do you want to work here?",
+        "answer": "I like maps.\nAnd data.",
+        "multiline": true
+      }
+    ]
+  },
+  "documents": [
+    {
+      "id": "doc-1",
+      "kind": "resume",
+      "description": "Two pages",
+      "fileName": "rowan-ashby-resume.pdf",
+      "mimeType": "application/pdf",
+      "size": 57,
+      "addedAt": "2026-11-02T10:00:00.000Z",
+      "data": "JVBERi0xLjQKJSBBdXRob3JlZCBzYW1wbGUgZm9yIHRlc3RzOiBub3QgYSByZWFsIHJlc3VtZS4K"
+    }
+  ]
+}

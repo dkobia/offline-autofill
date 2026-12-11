@@ -1,0 +1,62 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jsonresume/resume-schema/v1.0.0/schema.json",
+  "basics": {
+    "name": "Rowan Ellery Ashby",
+    "label": "Data Engineer",
+    "image": "",
+    "email": "rowan.ashby@example.com",
+    "phone": "+44 20 7946 0321",
+    "url": "https://rowanashby.example",
+    "summary": "Builds data pipelines that people can trust.",
+    "location": {
+      "address": "27 Quillon Lane\nFlat 2",
+      "postalCode": "N1 9GU",
+      "city": "London",
+      "countryCode": "GB",
+      "region": "Greater London"
+    },
+    "profiles": [
+      { "network": "LinkedIn", "username": "rowan-ashby", "url": "https://www.linkedin.com/in/rowan-ashby" },
+      { "network": "GitHub", "username": "rowanashby" },
+      { "network": "Mastodon", "username": "rowan", "url": "https://social.example/@rowan" }
+    ]
+  },
+  "work": [
+    {
+      "name": "Halden Cartography",
+      "position": "Senior Data Engineer",
+      "location": "London",
+      "url": "https://halden.example",
+      "startDate": "2021-04-12",
+      "summary": "Owns the map data pipeline.",
+      "highlights": ["Cut nightly build time from six hours to forty minutes", "Mentors two engineers"]
+    },
+    {
+      "company": "Brightwater Analytics",
+      "position": "Data Engineer",
+      "startDate": "2017-09",
+      "endDate": "2021-03"
+    },
+    {
+      "name": "Corner Bookshop",
+      "position": "Weekend assistant",
+      "startDate": "2014",
+      "endDate": "2016"
+    }
+  ],
+  "volunteer": [{ "organization": "Riverside Library", "position": "Reading tutor" }],
+  "education": [
+    {
+      "institution": "Westmere College",
+      "url": "https://westmere.example",
+      "area": "Mathematics",
+      "studyType": "Bachelor of Science",
+      "startDate": "2013-09-01",
+      "endDate": "2017-06-30",
+      "score": 3.7,
+      "courses": ["Statistics"]
+    }
+  ],
+  "skills": [{ "name": "Data engineering", "keywords": ["SQL", "Python"] }],
+  "languages": [{ "language": "English", "fluency": "Native" }]
+}

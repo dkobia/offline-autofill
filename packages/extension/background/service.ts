@@ -24,8 +24,21 @@
 // listeners are registered synchronously when it is called at load.
 
 import {
+  MAX_BACKUP_BYTES,
   MAX_DOCUMENT_BYTES,
+  MIN_PASSPHRASE_LENGTH,
+  PBKDF2_ITERATIONS,
+  ImportError,
   applyAnswers,
+  applyImport,
+  buildBackup,
+  normalizeBackupDocuments,
+  passphraseAcceptable,
+  proposeImport,
+  readImport,
+  sameDocument,
+  sealBackup,
+  serializeBackup,
   assignableKeys,
   assignableKinds,
   documentFitsUpload,
@@ -60,6 +73,10 @@ import {
   siteList,
   type AnswerCandidate,
   type AnswerSpec,
+  type BackupDocument,
+  type DocumentBytes,
+  type ImportItem,
+  type ImportedData,
   type CollectedField,
   type FilePayload,
   type FillPlan,
@@ -77,6 +94,7 @@ import {
 import type {
   AddDocumentResponse,
   ApplyFillResponse,
+  ApplyImportResponse,
   AssignFieldResponse,
   BackgroundRequest,
   CollectFieldsResponse,
@@ -85,6 +103,7 @@ import type {
   DescribeResponse,
   DocumentKind,
   EngineErrorCode,
+  ExportProfileResponse,
   FillRequest,
   FillResponse,
   GetProfileResponse,
@@ -97,6 +116,7 @@ import type {
   CollectAnswersResponse,
   PlannedValue,
   ReadAnswersResponse,
+  ReadImportResponse,
   SaveAnswersResponse,
   ScanResponse,
   Settings,
@@ -158,6 +178,7 @@ export interface BackgroundDeps {
 }
 
 export function startBackground({ platform, createEngine, summaryTimeoutMs = SUMMARY_TIMEOUT_MS, now, vaultIterations }: BackgroundDeps): void {
+  const clock = now ?? Date.now;
   platform.initPanelBehavior();
 
   /** A fresh install uses the browser's built-in model where there is one; a saved choice is kept as saved. */
@@ -278,6 +299,12 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
           ),
         );
       }
+      case "export-profile":
+        return guarded(() => exportProfile(request.includeDocuments === true, typeof request.passphrase === "string" ? request.passphrase : undefined));
+      case "read-import":
+        return guarded(() => readImportFile(text(request.text), text(request.fileName), typeof request.passphrase === "string" ? request.passphrase : undefined));
+      case "apply-import":
+        return guarded(() => applyImportItems(Array.isArray(request.chosen) ? request.chosen : []));
       case "vault-status":
         return answerVault(settle);
       case "set-auto-lock":
@@ -383,8 +410,9 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   /**
    * Every protected write waits: turning encryption on or off rewrites
    * every protected record, and a save between its read and its write would
-   * be lost or left plain. Always taken in this order, and no other path
-   * holds two of these locks, so they cannot deadlock.
+   * be lost or left plain. Always taken in this order; the only other path
+   * that holds two (an export or an import with documents) takes the profile
+   * lock, then the document lock, the same order, so they cannot deadlock.
    */
   function withAllLocks<T>(run: () => Promise<T>): Promise<T> {
     return withProfileLock(() => withDocumentLock(() => withSiteLock(run)));
@@ -625,6 +653,194 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     return { name: document.fileName, type: document.mimeType, data };
   }
 
+  // ---- Backup and import -------------------------------------------------------------
+
+  /** "offline-autofill-2026-12-11.json", by the local date. */
+  function backupFileName(): string {
+    const date = new Date(clock());
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `offline-autofill-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}.json`;
+  }
+
+  function utf8Bytes(content: string): number {
+    return new TextEncoder().encode(content).length;
+  }
+
+  /**
+   * The stored profile, and the documents with their bytes when asked, as a
+   * backup file's text: sealed under the passphrase when one is given, which
+   * is used here and nowhere else. Read under the profile and document locks,
+   * so a save in flight lands wholly before or after. A file import would
+   * refuse for its size is never written.
+   */
+  async function exportProfile(includeDocuments: boolean, passphrase: string | undefined): Promise<ExportProfileResponse> {
+    if (passphrase !== undefined && !passphraseAcceptable(passphrase)) {
+      return { ok: false, error: "weak-passphrase", message: `Use at least ${MIN_PASSPHRASE_LENGTH} characters.` };
+    }
+    const exportedAt = new Date(clock()).toISOString();
+    const backup = await withProfileLock(() =>
+      includeDocuments
+        ? withDocumentLock(async () => {
+            const profile = await loadProfile();
+            const documents: BackupDocument[] = [];
+            for (const document of await loadDocuments()) {
+              const data = await vault.read(documentDataKey(document.id));
+              if (typeof data === "string" && data !== "") {
+                documents.push({ ...document, data });
+              }
+            }
+            return buildBackup(profile, documents, exportedAt);
+          })
+        : loadProfile().then((profile) => buildBackup(profile, undefined, exportedAt)),
+    );
+    const tooLarge = (): ExportProfileResponse => ({
+      ok: false,
+      error: "too-large",
+      message: includeDocuments
+        ? `With its documents this backup is over ${MAX_BACKUP_BYTES / 1024 / 1024} MB, too big to import again. Export without documents, or remove some first.`
+        : `This backup is over ${MAX_BACKUP_BYTES / 1024 / 1024} MB, too big to import again.`,
+    });
+    // The plain text is checked first, so no passphrase work is spent on a file that cannot be written.
+    if (utf8Bytes(serializeBackup(backup)) > MAX_BACKUP_BYTES) {
+      return tooLarge();
+    }
+    const text = serializeBackup(passphrase === undefined ? backup : await sealBackup(backup, passphrase, vaultIterations ?? PBKDF2_ITERATIONS));
+    if (utf8Bytes(text) > MAX_BACKUP_BYTES) {
+      return tooLarge();
+    }
+    return { ok: true, fileName: backupFileName(), text };
+  }
+
+  /**
+   * Stored documents that may be the same file as one being imported: only
+   * those whose name and size match are read, since bytes can be large.
+   */
+  async function documentsLike(incoming: readonly { fileName: string; size: number }[]): Promise<DocumentBytes[]> {
+    const out: DocumentBytes[] = [];
+    for (const document of await loadDocuments()) {
+      if (!incoming.some((other) => other.fileName === document.fileName && other.size === document.size)) {
+        continue;
+      }
+      const data = await vault.read(documentDataKey(document.id));
+      if (typeof data === "string") {
+        out.push({ fileName: document.fileName, size: document.size, data });
+      }
+    }
+    return out;
+  }
+
+  /** What a file would add or change, for the panel to review. Nothing is written and nothing is kept. */
+  async function readImportFile(content: string, fileName: string, passphrase: string | undefined): Promise<ReadImportResponse> {
+    let imported: ImportedData;
+    try {
+      imported = await readImport(content, fileName, passphrase);
+    } catch (error) {
+      if (error instanceof ImportError) {
+        return { ok: false, error: error.code, message: error.message };
+      }
+      throw error;
+    }
+    const profile = await loadProfile();
+    const stored = await documentsLike(imported.documents);
+    return { ok: true, source: imported.source, items: proposeImport(profile, imported, stored), refused: imported.refused };
+  }
+
+  /**
+   * Merges the ticked items into the stored profile, read fresh under the
+   * profile lock, and stores the ticked documents under the document lock
+   * (taken after it, as everywhere). The profile is written first, in one
+   * write; the documents follow through the intent protocol, so a failure
+   * among them leaves no bytes without an entry and the profile as merged.
+   */
+  function applyImportItems(chosen: ImportItem[]): Promise<ApplyImportResponse> {
+    const documents = chosen.filter((item) => typeof item === "object" && item !== null && item.kind === "document").map((item) => (item as Extract<ImportItem, { kind: "document" }>).document);
+    return withProfileLock(async () => {
+      const { profile, outcome } = applyImport(await loadProfile(), chosen);
+      if (outcome.added + outcome.changed > 0) {
+        try {
+          await vault.write(PROFILE_KEY, profile);
+        } catch (error) {
+          rethrowLocked(error);
+          return { ok: false, error: "storage", message: `Couldn’t save the import: ${errorText(error)}` };
+        }
+      }
+      if (documents.length === 0) {
+        return { ok: true, profile, documents: await loadDocuments(), outcome: { ...outcome, documents: 0 } };
+      }
+      const stored = await withDocumentLock(() => importDocuments(documents));
+      const response: ApplyImportResponse = {
+        ok: true,
+        profile,
+        documents: stored.documents,
+        outcome: { ...outcome, documents: stored.added, skipped: outcome.skipped + stored.skipped },
+      };
+      if (stored.error) {
+        response.error = stored.error;
+      }
+      return response;
+    });
+  }
+
+  /**
+   * Stores imported documents under new ids: checked again (bytes, the cap,
+   * the same file already stored), each id's intent recorded before its
+   * bytes, the bytes before the index, and the index in one write.
+   */
+  async function importDocuments(incoming: unknown[]): Promise<{ documents: StoredDocument[]; added: number; skipped: number; error?: string }> {
+    await sweepOrphans();
+    const before = await loadDocuments();
+    const { documents: valid, refused } = normalizeBackupDocuments(incoming);
+    let skipped = refused.length;
+    const known = await documentsLike(valid);
+    const fresh: BackupDocument[] = [];
+    for (const document of valid) {
+      if (known.some((other) => sameDocument(other, document)) || fresh.some((other) => sameDocument(other, document))) {
+        skipped += 1;
+        continue;
+      }
+      fresh.push({ ...document, id: crypto.randomUUID() });
+    }
+    if (fresh.length === 0) {
+      return { documents: before, added: 0, skipped };
+    }
+    const failed = (error: unknown) => ({ documents: before, added: 0, skipped, error: `Couldn’t store the documents: ${errorText(error)}` });
+    try {
+      // Intents first: if storage will not even take those, no bytes are written.
+      for (const document of fresh) {
+        await noteIntent(document.id);
+      }
+    } catch (error) {
+      for (const document of fresh) {
+        await clearIntent(document.id);
+      }
+      return failed(error);
+    }
+    let documents: StoredDocument[];
+    try {
+      for (const document of fresh) {
+        await vault.write(documentDataKey(document.id), document.data);
+      }
+      documents = [...before, ...fresh.map(({ data: _bytes, ...meta }) => meta)];
+      await vault.write(DOCUMENTS_KEY, documents);
+    } catch (error) {
+      // Bytes without an index entry are unreachable: take them back out now,
+      // or, that failing, leave the recorded intents for the next sweep.
+      for (const document of fresh) {
+        await vault
+          .remove(documentDataKey(document.id))
+          .then(() => clearIntent(document.id))
+          .catch(() => undefined);
+      }
+      rethrowLocked(error);
+      return failed(error);
+    }
+    // Outside the try: the documents are stored, and nothing after this may undo that.
+    for (const document of fresh) {
+      await clearIntent(document.id);
+    }
+    return { documents, added: fresh.length, skipped };
+  }
+
   async function probeEngine(settings: Settings): Promise<ProbeEngineResponse> {
     try {
       return { status: await createEngine(settings).probe() };
@@ -751,7 +967,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     }
     const [profile, documents] = await Promise.all([loadProfile(), loadDocuments()]);
     if (isProfileEmpty(profile) && documents.length === 0) {
-      return { ok: false, error: "profile-empty", message: "Your profile is empty. Add some details or a document first." };
+      return { ok: false, error: "profile-empty", message: "Your profile is empty. Add some details, import a file, or add a document first." };
     }
     const answers = await askFrames<CollectFieldsResponse>(tab.id, { type: "collect-fields" });
     if (answers.length === 0) {

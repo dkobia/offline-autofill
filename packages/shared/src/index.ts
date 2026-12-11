@@ -11,8 +11,13 @@ import type {
   FormContext,
   FormOutline,
   FormSummary,
+  ImportErrorCode,
+  ImportItem,
+  ImportOutcome,
+  ImportSource,
   Profile,
   ReadValue,
+  RefusedDocument,
   SaveOutcome,
   SiteSummary,
   StoredDocument,
@@ -31,8 +36,13 @@ export type {
   FormContext,
   FormOutline,
   FormSummary,
+  ImportErrorCode,
+  ImportItem,
+  ImportOutcome,
+  ImportSource,
   Profile,
   ReadValue,
+  RefusedDocument,
   SavedAnswer,
   SaveOutcome,
   SiteSummary,
@@ -142,6 +152,13 @@ export type BackgroundRequest =
   | { type: "clear-highlight"; tabId: number }
   /** Forgets one site's remembered fields, or every site's when no host is given. */
   | { type: "clear-site-mappings"; host?: string }
+  // Backup and import. The passphrases go no further than the background, and are never stored.
+  /** The stored profile (and documents, when asked) as a backup file's text, sealed under `passphrase` when one is given. */
+  | { type: "export-profile"; includeDocuments: boolean; passphrase?: string }
+  /** What a file would add to or change in the profile, for review; nothing is written. */
+  | { type: "read-import"; text: string; fileName: string; passphrase?: string }
+  /** Merges the items the user ticked from a read-import's proposal. */
+  | { type: "apply-import"; chosen: ImportItem[] }
   // Encryption at rest. Each answers a VaultResponse; the passphrases go no further than the background.
   | { type: "vault-status" }
   | { type: "vault-enable"; passphrase: string }
@@ -195,11 +212,33 @@ export type VaultResponse = ({ ok: true } & VaultStatus) | ({ ok: false; error: 
  * The one answer every request that reads or writes protected data gets
  * while the vault is locked (get-profile, save-profile, the document
  * requests, scan-page, fill-page, read-answers, save-answers, assign-field,
- * list-site-mappings, clear-site-mappings), so the panel checks one shape.
+ * list-site-mappings, clear-site-mappings, export-profile, read-import,
+ * apply-import), so the panel checks one shape.
  */
 export interface LockedResponse {
   locked: true;
 }
+
+export type ExportErrorCode = "weak-passphrase" | "too-large" | "storage";
+
+/** A backup file to save: its name and its text. Never stored by the extension. */
+export type ExportProfileResponse = { ok: true; fileName: string; text: string } | { ok: false; error: ExportErrorCode; message: string };
+
+/**
+ * What a file would do to the profile, item by item, for the user to tick.
+ * The background keeps none of it: the panel sends the ticked items back.
+ */
+export type ReadImportResponse =
+  | { ok: true; source: ImportSource; items: ImportItem[]; refused: RefusedDocument[] }
+  | { ok: false; error: ImportErrorCode; message: string };
+
+/**
+ * The profile and documents after an import, and what changed; `error` says
+ * why chosen documents were not stored when the profile part was.
+ */
+export type ApplyImportResponse =
+  | { ok: true; profile: Profile; documents: StoredDocument[]; outcome: ImportOutcome & { documents: number }; error?: string }
+  | { ok: false; error: "storage"; message: string };
 
 /** A value the fill plan assigned to a field, as the panel remembers it. */
 export interface PlannedValue {

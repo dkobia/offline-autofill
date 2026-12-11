@@ -217,9 +217,52 @@ export {
   openRecord,
   exportKey,
   importKey,
+  isBase64,
+  isPassphraseSealed,
+  sealWithPassphrase,
+  openWithPassphrase,
   type VaultRecord,
   type SealedRecord,
+  type PassphraseSealed,
 } from "./vault/crypto";
+
+// Transfer: the profile (and, when chosen, documents) out to a backup file,
+// plain or sealed under a passphrase of its own, and back in, along with
+// JSON Resume and vCard. Imports are proposed item by item and merged only
+// as ticked; nothing here reaches a model.
+export {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
+  MAX_BACKUP_BYTES,
+  ImportError,
+  buildBackup,
+  sealBackup,
+  serializeBackup,
+  openBackup,
+  isBackupFile,
+  isProtectedBackup,
+  normalizeBackupDocuments,
+  type BackupDocument,
+  type BackupFile,
+  type ImportErrorCode,
+  type OpenedBackup,
+  type PlainBackup,
+  type ProtectedBackup,
+  type RefusedDocument,
+} from "./transfer/backup";
+export { fromJsonResume, isJsonResume } from "./transfer/json-resume";
+export { fromVCard, isVCard } from "./transfer/vcard";
+export { detectImport, readImport, type DetectedImport, type ImportedData, type ImportSource } from "./transfer/detect";
+export {
+  proposeImport,
+  applyImport,
+  sameDocument,
+  importItemSection,
+  type DocumentBytes,
+  type ImportItem,
+  type ImportOutcome,
+  type RepeatingSectionId,
+} from "./transfer/merge";
 
 // Form summary: what the form is, by rules (outline) and, optionally, by the
 // model (prompt + parse). Neither path ever carries a profile value.

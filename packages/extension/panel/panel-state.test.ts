@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation } from "./panel-state";
 
-const OPERATIONS: Operation[] = ["scan", "fill", "assign", "read-answers", "save-answers", "save-profile", "vault"];
+const OPERATIONS: Operation[] = ["scan", "fill", "assign", "read-answers", "save-answers", "save-profile", "vault", "export", "read-import", "apply-import"];
 
 describe("canStart", () => {
   it("lets anything start from rest, and nothing while an operation runs", () => {
@@ -11,10 +11,14 @@ describe("canStart", () => {
     }
   });
 
-  it("holds reading and saving answers while the profile editor has unsaved changes, and nothing else", () => {
+  it("holds answers, imports, and exports while the profile editor has unsaved changes, and nothing else", () => {
     const dirty = profileEdited(INITIAL_STATE);
     expect(canStart(dirty, "read-answers")).toEqual({ ok: false, reason: "profile-unsaved" });
     expect(canStart(dirty, "save-answers")).toEqual({ ok: false, reason: "profile-unsaved" });
+    // An import replaces the editor's copy; an export would leave the edits out of the file.
+    expect(canStart(dirty, "read-import")).toEqual({ ok: false, reason: "profile-unsaved" });
+    expect(canStart(dirty, "apply-import")).toEqual({ ok: false, reason: "profile-unsaved" });
+    expect(canStart(dirty, "export")).toEqual({ ok: false, reason: "profile-unsaved" });
     expect(canStart(dirty, "scan")).toEqual({ ok: true });
     expect(canStart(dirty, "fill")).toEqual({ ok: true });
     expect(canStart(dirty, "save-profile")).toEqual({ ok: true });

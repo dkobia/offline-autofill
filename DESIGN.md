@@ -113,6 +113,16 @@ An unreachable model is a warning, never a blocker: filling works with the built
 - Clicking a row's label toggles it, as it always has; hovering a row finds its field without changing anything.
 - "Not recognized" and "Skipped" are collapsed `<details>` lists below the plan; a picker beside an unrecognized field assigns it a profile item.
 
+### Backup and import
+
+- The Profile view opens with two quiet buttons, Export and Import; each opens its own card beneath them, and the editor's Save profile stays the view's one primary action.
+- The export form is a card of two switches, "Include documents" (off) and "Protect with a passphrase" (on while encryption is on), with the passphrase twice beneath the second while it is on.
+  Unprotected, a line in the warning color says who can read the file; its own Export is a quiet button, since the editor's Save profile is the view's primary action.
+- A protected backup asks for its passphrase in a card of the same shape; a wrong one is told beside the field, as the vault's are.
+- The import review stands in for the editor and its footer, in the Save answers style: a card of review rows, ticked, grouped under each section's micro-label, each tagged "add" or "change".
+  A change shows the stored value struck and quiet before the imported one; "Import n items" is the review's one primary action, with Cancel beside it.
+- One status line under the buttons tells what happened, quiet while it works, then in the ok or down color, and takes focus after an import and on an error; after an export, focus returns to Export.
+
 ### The outline on the page
 
 The only thing the extension draws on a web page.
