@@ -9,6 +9,7 @@ import {
   modelErrorText,
   nothingFitsText,
   parseChoiceValue,
+  entrySwitch,
   highlightNeeded,
   isEdited,
   planRows,
@@ -59,7 +60,7 @@ const plan: FillPlan = {
 describe("planRows", () => {
   it("shows labels, display values, and a tag for weak or model mappings, then the attachments with their choices", () => {
     expect(planRows(plan)).toEqual([
-      { ref: "#a", label: "First name", value: "Ada", source: "heuristic", tag: "", edit: { value: "Ada", editor: { kind: "text", type: "text" }, entry: 0, entries: [] } },
+      { ref: "#a", label: "First name", value: "Ada", source: "heuristic", tag: "", edit: { value: "Ada", editor: { kind: "text", type: "text" }, section: "identity", entry: 0, entries: [] } },
       {
         ref: "#b",
         label: "address.region",
@@ -69,6 +70,7 @@ describe("planRows", () => {
         edit: {
           value: "CA",
           editor: { kind: "choice", options: [{ value: "CA", label: "California" }, { value: "NY", label: "New York" }] },
+          section: "address",
           entry: 0,
           entries: [
             { entry: 0, label: "Address 1 · California", value: "CA" },
@@ -76,7 +78,7 @@ describe("planRows", () => {
           ],
         },
       },
-      { ref: "#c", label: "Duties", value: "x", source: "model", tag: "model", edit: { value: "x", editor: { kind: "multiline" }, entry: 0, entries: [] } },
+      { ref: "#c", label: "Duties", value: "x", source: "model", tag: "model", edit: { value: "x", editor: { kind: "multiline" }, section: "employment", entry: 0, entries: [] } },
       {
         ref: "#cv",
         label: "Resume/CV",
@@ -102,6 +104,19 @@ describe("planRows", () => {
     expect(shownValue(editor, "TX")).toBe("TX");
     expect(shownValue({ kind: "text", type: "text" }, "Ada")).toBe("Ada");
     expect(shownValue(undefined, "Ada")).toBe("Ada");
+  });
+
+  it("switches a section's rows on the same entry together, and unticks one the new entry cannot fill", () => {
+    const rows = [
+      { ref: "#city", section: "address", entry: 0, entries: [0, 1] },
+      { ref: "#street", section: "address", entry: 0, entries: [0, 1] },
+      { ref: "#zip", section: "address", entry: 0, entries: [0] },
+      { ref: "#mail-city", section: "address", entry: 1, entries: [0, 1] },
+      { ref: "#employer", section: "employment", entry: 0, entries: [0, 1] },
+    ];
+    expect(entrySwitch(rows, "#city", 1)).toEqual({ switched: ["#street"], unticked: ["#zip"] });
+    expect(entrySwitch(rows, "#city", 0)).toEqual({ switched: [], unticked: [] });
+    expect(entrySwitch(rows, "#nothing", 1)).toEqual({ switched: [], unticked: [] });
   });
 
   it("outlines a row again only when it changes, or now wants scrolling", () => {

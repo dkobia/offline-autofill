@@ -105,8 +105,10 @@ An unreachable model is a warning, never a blocker: filling works with the built
 
 - A row is a checkbox, the field's label, the value, and a tag; the whole row toggles the checkbox.
 - The value is mono and quiet: an editor shows no border until it is hovered or focused, so the list reads as values, not as a form.
-- The tag names where a mapping came from ("model", "remembered") or that the user changed it ("edited", in ink); a confident, unedited row has none.
+- The tag says what to check: "model" for the model's mapping, "you" for one the user assigned, "guess" for a weak rule, or "edited" (in ink) once the user changed the value; a confident rule's unedited row has none.
 - A second line holds an entry picker (another address or job) or a several-line value; the checkbox spans the lines and the label keeps the first.
+- Switching one row to another entry switches the rows of its section on the same entry with it, and unticks one the new entry cannot fill, so an address or a job is never mixed.
+- Clicking a row's label toggles it, as it always has; hovering a row finds its field without changing anything.
 - "Not recognized" and "Skipped" are collapsed `<details>` lists below the plan; a picker beside an unrecognized field assigns it a profile item.
 
 ### The outline on the page

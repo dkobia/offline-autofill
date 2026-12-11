@@ -715,6 +715,13 @@ select.plan-file {
   padding: 0;
 }
 
+/* Too narrow for the date and its icon: the date wins, and stays editable from the keyboard. */
+@media (max-width: 360px) {
+  .plan-row input.plan-edit::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+}
+
 .plan-row.edited .plan-tag {
   color: var(--ink);
   border-color: var(--ink);

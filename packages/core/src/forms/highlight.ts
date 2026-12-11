@@ -32,18 +32,39 @@ export function highlightTarget(document: Document, ref: string): Element | unde
   if (!element) {
     return undefined;
   }
-  if (element.tagName === "INPUT" && element.getAttribute("type")?.toLowerCase() === "radio") {
-    const group = element.closest("fieldset, [role=radiogroup]");
-    if (group && hasBox(group)) {
-      return group;
-    }
-  }
-  for (let node: Element | null = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+  const start = element.tagName === "INPUT" && element.getAttribute("type")?.toLowerCase() === "radio" ? radioGroup(element) : element;
+  for (let node: Element | null = start; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
     if (hasBox(node)) {
       return node;
     }
   }
   return undefined;
+}
+
+/**
+ * What holds a radio's group and nothing else: its fieldset or radiogroup
+ * when that holds no other control (so the question's legend is inside),
+ * otherwise the smallest element around every radio of the name; never a
+ * section-wide fieldset, which would outline the whole section.
+ */
+function radioGroup(radio: Element): Element {
+  const name = radio.getAttribute("name");
+  const scope = radio.closest("form") ?? radio.ownerDocument;
+  const radios = name
+    ? Array.from(scope.querySelectorAll("input")).filter((input) => input.getAttribute("type")?.toLowerCase() === "radio" && input.getAttribute("name") === name)
+    : [radio];
+  const holdsOnly = (container: Element) =>
+    radios.every((input) => container.contains(input)) &&
+    Array.from(container.querySelectorAll("input, select, textarea")).every((control) => radios.includes(control as HTMLInputElement));
+  const labelled = radio.closest("fieldset, [role=radiogroup]");
+  if (labelled && holdsOnly(labelled)) {
+    return labelled;
+  }
+  let node: Element = radio;
+  while (node.parentElement && !radios.every((input) => node.contains(input))) {
+    node = node.parentElement;
+  }
+  return node;
 }
 
 /** Below this, a box is the screen-reader-only pattern (1px, clipped), not something a person sees. */
@@ -137,8 +158,8 @@ export function showHighlight(document: Document, ref: string, options: Highligh
 
   if (options.scroll && typeof target.scrollIntoView === "function") {
     const reduced = view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    // Vertical only: a wide box must never pull the page sideways.
-    target.scrollIntoView({ block: "center", inline: "start", behavior: reduced ? "auto" : "smooth" });
+    // Sideways only as far as needed: a field already in view horizontally stays put.
+    target.scrollIntoView({ block: "center", inline: "nearest", behavior: reduced ? "auto" : "smooth" });
   }
   return true;
 }

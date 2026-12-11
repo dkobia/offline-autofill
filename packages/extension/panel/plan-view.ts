@@ -21,7 +21,7 @@ export interface PlanRow {
   /** Present for an upload: the planned document and every alternative the field accepts (the planned one first). */
   file?: { documentId: string; choices: FileChoice[] };
   /** Present for a value: what the control will receive, how it may be edited, and the other entries that fill it. */
-  edit?: { value: string; editor: ValueEditor; entry: number; entries: EntryOption[] };
+  edit?: { value: string; editor: ValueEditor; section: string; entry: number; entries: EntryOption[] };
 }
 
 /** One entry of a repeating section the user may fill a field from instead. */
@@ -65,6 +65,37 @@ export function shownValue(editor: ValueEditor | undefined, value: string): stri
   return value;
 }
 
+/** A review row as an entry switch sees it: its section, the entry it fills from now, and the entries that can fill it. */
+export interface EntryRow {
+  ref: string;
+  section: string;
+  entry: number;
+  entries: readonly number[];
+}
+
+/**
+ * What switching one row to another entry does to the rest, so an address
+ * or a job is never mixed: the rows of its section that fill from the same
+ * entry follow it, and one the new entry cannot fill is unticked rather
+ * than left filling from the old one. Rows on another entry (a second
+ * address block on the form) stay as they are.
+ */
+export function entrySwitch(rows: readonly EntryRow[], ref: string, to: number): { switched: string[]; unticked: string[] } {
+  const row = rows.find((candidate) => candidate.ref === ref);
+  const switched: string[] = [];
+  const unticked: string[] = [];
+  if (!row || row.entry === to) {
+    return { switched, unticked };
+  }
+  for (const other of rows) {
+    if (other.ref === ref || other.section !== row.section || other.entry !== row.entry) {
+      continue;
+    }
+    (other.entries.includes(to) ? switched : unticked).push(other.ref);
+  }
+  return { switched, unticked };
+}
+
 function entryOption(choice: EntryChoice): EntryOption {
   return { entry: choice.entry, label: `${choice.label} · ${choice.display}`, value: choice.value };
 }
@@ -81,6 +112,7 @@ export function planRows(plan: FillPlan): PlanRow[] {
       edit: {
         value: assignment.value,
         editor: assignment.editor ?? { kind: "text", type: "text" },
+        section: assignment.key.slice(0, assignment.key.indexOf(".")),
         entry: assignment.entry,
         entries: (assignment.entries ?? []).map(entryOption),
       },

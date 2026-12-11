@@ -53,10 +53,29 @@ const liveEnvironment: CollectEnvironment = {
       }
     }
     const rect = el.getBoundingClientRect();
-    // Zero-size or pushed off the page (left: -9999px honeypots). In page
-    // coordinates: a field scrolled above the viewport is still on the page.
-    const view = el.ownerDocument.defaultView;
-    return rect.width > 0 && rect.height > 0 && rect.right + (view?.scrollX ?? 0) > 0 && rect.bottom + (view?.scrollY ?? 0) > 0;
+    if (rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    // Pushed off the page (left: -9999px honeypots), judged where the field
+    // sits in the content, not on screen: one scrolled out of view, in the
+    // window or in a scrolling container such as a modal, is still there.
+    // A fixed element does not move with the window's scroll, so the window's
+    // scroll is not added for one (or for anything inside one).
+    let scrolledX = 0;
+    let scrolledY = 0;
+    let fixed = false;
+    for (let node: HTMLElement | null = el; node && node !== el.ownerDocument.documentElement; node = node.parentElement) {
+      if (node !== el) {
+        scrolledX += node.scrollLeft;
+        scrolledY += node.scrollTop;
+      }
+      fixed ||= getComputedStyle(node).position === "fixed";
+    }
+    if (!fixed) {
+      scrolledX += el.ownerDocument.defaultView?.scrollX ?? 0;
+      scrolledY += el.ownerDocument.defaultView?.scrollY ?? 0;
+    }
+    return rect.right + scrolledX > 0 && rect.bottom + scrolledY > 0;
   },
 };
 

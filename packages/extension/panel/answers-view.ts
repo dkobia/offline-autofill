@@ -96,14 +96,6 @@ export function readAnswersErrorText(response: Extract<ReadAnswersResponse, { ok
 }
 
 /**
- * What the plan actually put on the page: the assignments whose write
- * succeeded, as the user sees them (an option's label, not its value, since
- * that is what is read back). Nothing was filled until Fill was clicked,
- * an unticked row was never written, and a failed write left the user's
- * own value in place; none of those may hide what the user typed. A value
- * the user edited in review is what was written, so `written` names it.
- */
-/**
  * What the fill wrote where it differs from the plan, as the user sees it,
  * after a fill: an edited or switched value is noted, and a row filled
  * again with the planned value drops its note, so the page's value is
@@ -131,6 +123,14 @@ export function writtenAfterFill(
   return next;
 }
 
+/**
+ * What the plan actually put on the page: the assignments whose write
+ * succeeded, as the user sees them (an option's label, not its value, since
+ * that is what is read back). Nothing was filled until Fill was clicked,
+ * an unticked row was never written, and a failed write left the user's
+ * own value in place; none of those may hide what the user typed. A value
+ * the user edited in review is what was written, so `written` names it.
+ */
 export function plannedValues(plan: FillPlan, filled: ReadonlySet<string>, written: ReadonlyMap<string, string> = new Map()): PlannedValue[] {
   return plan.assignments
     .filter((assignment) => filled.has(assignment.ref))

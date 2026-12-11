@@ -56,6 +56,20 @@ describe("highlighting a review row's control", () => {
     expect(highlightTarget(document, "#inset")?.id).toBe("inset-zone");
   });
 
+  it("outlines a radio group, not the section fieldset around it", () => {
+    const document = parseDocument(`<form>
+      <fieldset id="section"><legend>Personal details</legend>
+        <label>Name <input id="name"></label>
+        <div id="gender"><span>Gender</span>
+          <label><input type="radio" name="gender" id="f" value="f"> F</label>
+          <label><input type="radio" name="gender" id="m" value="m"> M</label>
+        </div>
+      </fieldset>
+    </form>`);
+    withBoxes(document, ["section", "gender", "name"]);
+    expect(highlightTarget(document, "#f")?.id).toBe("gender");
+  });
+
   it("outlines nothing when no box is found on the way up", () => {
     const document = parseDocument(FORM);
     withBoxes(document, []);

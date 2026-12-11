@@ -61,8 +61,11 @@ import {
   nothingFitsText,
   parseChoiceValue,
   highlightNeeded,
+  entrySwitch,
   isEdited,
   planRows,
+  type EntryOption,
+  type EntryRow,
   rowTag,
   scanErrorText,
   scanSummary,
@@ -546,6 +549,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, kept?: Review
   const rows = planRows(response.plan);
   const { ticked, files, outcomes, edits, unmappedOpen } = kept ?? { ticked: new Map(), files: new Map(), outcomes: new Map(), edits: new Map(), unmappedOpen: false };
   el.planOutput.replaceChildren();
+  entryOptions.clear();
 
   if (response.modelError) {
     const note = document.createElement("p");
@@ -681,17 +685,16 @@ function valueEditor(row: PlanRow, edit: NonNullable<PlanRow["edit"]>, kept: Kep
   }
   control.className = `plan-value plan-edit plan-edit-${edit.editor.kind}`;
   control.dataset.ref = row.ref;
+  control.dataset.section = edit.section;
+  control.dataset.entry = kept?.entry ?? String(edit.entry);
+  entryOptions.set(row.ref, edit.entries);
   control.dataset.planned = kept?.planned ?? edit.value;
-  control.value = kept?.value ?? edit.value;
-  // A date or number input empties a value it cannot hold; the planned value
-  // is what the fill writes, so the row shows it as text rather than as nothing.
-  if (control instanceof HTMLInputElement && control.type !== "text" && control.value !== (kept?.value ?? edit.value)) {
-    control.type = "text";
-    control.value = kept?.value ?? edit.value;
-  }
+  setControlValue(control, kept?.value ?? edit.value);
   control.setAttribute("aria-label", `Value for ${row.label}`);
   control.disabled = state.busy;
   const changed = () => {
+    // A new value has not been written yet, whatever the last fill did with the old one.
+    control.closest(".plan-row")?.classList.remove("filled", "failed");
     markEdited(control);
     if (isEdited(control.value, control.dataset.planned ?? "")) tickRow(control);
   };
@@ -715,14 +718,56 @@ function entryPicker(row: PlanRow, entries: NonNullable<PlanRow["edit"]>["entrie
   }
   picker.value = kept?.entry ?? String(row.edit!.entry);
   picker.addEventListener("change", () => {
-    const choice = entries.find((candidate) => String(candidate.entry) === picker.value);
-    if (!choice) return;
-    control.dataset.planned = choice.value;
-    control.value = choice.value;
-    markEdited(control);
-    tickRow(control);
+    const to = Number(picker.value);
+    const { switched, unticked } = entrySwitch(entryRows(), row.ref, to);
+    for (const ref of [row.ref, ...switched]) {
+      switchEntry(ref, to);
+    }
+    for (const ref of unticked) {
+      const box = el.planOutput.querySelector<HTMLInputElement>(`input[type=checkbox][data-ref="${CSS.escape(ref)}"]`);
+      if (box) box.checked = false;
+    }
+    updateFillButton();
   });
   return picker;
+}
+
+/**
+ * Puts a value in a review control. A date or number input empties a value
+ * it cannot hold, but that value is what the fill writes, so the control
+ * becomes a text input and shows it rather than nothing.
+ */
+function setControlValue(control: ValueControl, value: string): void {
+  control.value = value;
+  if (control instanceof HTMLInputElement && control.type !== "text" && control.value !== value) {
+    control.type = "text";
+    control.value = value;
+  }
+}
+
+/** Every entry each review row can fill from, by ref, for the rows painted now. */
+const entryOptions = new Map<string, EntryOption[]>();
+
+function entryRows(): EntryRow[] {
+  return Array.from(el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]"), (control) => {
+    const options = entryOptions.get(control.dataset.ref!) ?? [];
+    const entry = Number(control.dataset.entry);
+    return { ref: control.dataset.ref!, section: control.dataset.section ?? "", entry, entries: options.length > 0 ? options.map((option) => option.entry) : [entry] };
+  });
+}
+
+/** Puts an entry's value in a row: its planned value now, so the row is not "edited", and ticked, as a wish to fill it. */
+function switchEntry(ref: string, to: number): void {
+  const control = el.planOutput.querySelector<ValueControl>(`.plan-edit[data-ref="${CSS.escape(ref)}"]`);
+  const choice = entryOptions.get(ref)?.find((option) => option.entry === to);
+  if (!control || !choice) return;
+  const picker = el.planOutput.querySelector<HTMLSelectElement>(`select.plan-entry[data-ref="${CSS.escape(ref)}"]`);
+  if (picker) picker.value = String(to);
+  control.dataset.entry = String(to);
+  control.dataset.planned = choice.value;
+  setControlValue(control, choice.value);
+  markEdited(control);
+  tickRow(control);
 }
 
 /** Changing a row's value or entry is a wish to fill it. */
@@ -783,24 +828,29 @@ function rowRef(target: EventTarget | null): string | undefined {
   return target instanceof Element ? target.closest<HTMLElement>("[data-highlight-ref]")?.dataset.highlightRef : undefined;
 }
 
+// Only rows outline anything: the Fill button and the list headers inside the output are not rows.
 el.planOutput.addEventListener("pointerover", (event) => {
-  const ref = rowRef(event.target);
+  const ref = rowRef(event.target) ?? rowRef(document.activeElement);
   if (ref) highlightRow(ref, false);
+  else clearPageHighlight();
 });
 el.planOutput.addEventListener("focusin", (event) => {
   const ref = rowRef(event.target);
   if (ref) highlightRow(ref, true);
+  else clearPageHighlight();
 });
 el.planOutput.addEventListener("click", (event) => {
   const ref = rowRef(event.target);
   if (ref) highlightRow(ref, true);
 });
 el.planOutput.addEventListener("pointerleave", () => {
-  if (!el.planOutput.contains(document.activeElement)) clearPageHighlight();
+  // A row still focused: the outline goes back to it, not to the last one hovered.
+  const focused = el.planOutput.contains(document.activeElement) ? rowRef(document.activeElement) : undefined;
+  if (focused) highlightRow(focused, false);
+  else clearPageHighlight();
 });
 el.planOutput.addEventListener("focusout", (event) => {
-  const next = event.relatedTarget;
-  if (!(next instanceof Node) || !el.planOutput.contains(next)) clearPageHighlight();
+  if (!rowRef(event.relatedTarget)) clearPageHighlight();
 });
 // Closing the panel must not leave an outline on the page.
 window.addEventListener("pagehide", clearPageHighlight);
@@ -971,7 +1021,11 @@ async function runFill(): Promise<void> {
   clearPageHighlight();
   const { refs, files } = selectedRefs();
   const requests: FillRequest[] = [
-    ...current.plan.assignments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, value: chosenValue(a.ref, a.value) })),
+    // A row emptied in review (or a date left half typed, which reads as empty) is not a value to fill.
+    ...current.plan.assignments
+      .filter((a) => refs.has(a.ref))
+      .map((a) => ({ ref: a.ref, value: chosenValue(a.ref, a.value) }))
+      .filter((request) => request.value !== ""),
     ...current.plan.attachments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, documentId: chosenDocument(a.ref, a.documentId) })),
   ];
   const button = document.getElementById("fill-button") as HTMLButtonElement | null;
@@ -1066,6 +1120,8 @@ async function runReadAnswers(): Promise<void> {
 }
 
 function renderCapture(candidates: AnswerCandidate[]): void {
+  // The review rows go away; their outline goes with them.
+  clearPageHighlight();
   el.planOutput.replaceChildren();
   const intro = document.createElement("p");
   intro.className = "plan-intro";
