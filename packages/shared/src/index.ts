@@ -3,6 +3,7 @@
 
 import type {
   AnswerCandidate,
+  AssignChoice,
   CollectedField,
   DocumentKind,
   FillOutcome,
@@ -13,6 +14,7 @@ import type {
   Profile,
   ReadValue,
   SaveOutcome,
+  SiteSummary,
   StoredDocument,
   UploadField,
   WriteRequest,
@@ -20,6 +22,7 @@ import type {
 
 export type {
   AnswerCandidate,
+  AssignChoice,
   CandidateTarget,
   CollectedField,
   DocumentKind,
@@ -32,6 +35,7 @@ export type {
   ReadValue,
   SavedAnswer,
   SaveOutcome,
+  SiteSummary,
   StoredDocument,
   UploadField,
   WriteRequest,
@@ -123,7 +127,12 @@ export type BackgroundRequest =
   | { type: "fill-page"; tabId: number; requests: FillRequest[] }
   /** `planned` is the reviewed plan's values by ref, so a field holding the extension's own fill is not offered back. */
   | { type: "read-answers"; planned?: PlannedValue[] }
-  | { type: "save-answers"; chosen: AnswerCandidate[] };
+  | { type: "save-answers"; chosen: AnswerCandidate[] }
+  /** The user's own key for a field nobody could map, from the scan on screen; remembered for the field's site. */
+  | { type: "assign-field"; tabId: number; ref: string; key: string; entry: number }
+  | { type: "list-site-mappings" }
+  /** Forgets one site's remembered fields, or every site's when no host is given. */
+  | { type: "clear-site-mappings"; host?: string };
 
 /** A value the fill plan assigned to a field, as the panel remembers it. */
 export interface PlannedValue {
@@ -157,10 +166,30 @@ export type AddDocumentResponse =
 
 export type ScanErrorCode = "no-tab" | "page-unsupported" | "no-fields" | "profile-empty";
 
-/** A field nobody could map, as the panel lists it. */
+/** A field nobody could map, as the panel lists it, with what the user may assign it. */
 export interface UnmappedField {
   ref: string;
   label: string;
+  /** The keys (or, for an upload, the document kinds) the user may pick; empty when nothing fits. */
+  choices: AssignChoice[];
+  /** A file upload, which takes a stored document rather than a profile item. */
+  upload?: true;
+}
+
+export type AssignErrorCode = "scan-expired" | "not-assignable";
+
+/**
+ * The plan for the one field the user assigned: an assignment or an
+ * attachment when it can be filled, a skip with the reason when it cannot.
+ */
+export type AssignFieldResponse =
+  /** `remembered` says whether the choice was stored for the site (a page without a hostname, or a failed write, keeps it for this fill only). */
+  | { ok: true; plan: FillPlan; remembered: boolean }
+  | { ok: false; error: AssignErrorCode; message: string };
+
+/** The sites whose fields are remembered, most recently changed first. */
+export interface SiteMappingsResponse {
+  sites: SiteSummary[];
 }
 
 export type ScanResponse =
@@ -231,6 +260,11 @@ export type ContentRequest =
 export interface CollectFieldsResponse {
   fields: CollectedField[];
   uploads: UploadField[];
+  /**
+   * The frame's hostname, the key its remembered fields are kept under; empty
+   * for a page without one (file:, about:). Never a path or a full URL.
+   */
+  host?: string;
 }
 
 export interface ApplyFillResponse {

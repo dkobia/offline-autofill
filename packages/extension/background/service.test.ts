@@ -31,15 +31,17 @@ import type {
   ListDocumentsResponse,
   ReadAnswersResponse,
   SaveAnswersResponse,
+  AssignFieldResponse,
   ScanResponse,
   Settings,
+  SiteMappingsResponse,
 } from "@offline-autofill/shared";
 import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import type { BuiltInModel, MessageHandler, Platform } from "../platform/types";
 import { EngineError, type EngineClient } from "./engines";
 import { splitRef } from "./frame-refs";
-import { startBackground } from "./service";
+import { SITE_MAPPINGS_KEY, startBackground } from "./service";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "fixtures");
 
@@ -78,6 +80,8 @@ interface HarnessOptions {
   frames?: Record<number, string>;
   /** Frames the browser lists but that never answer (no content script, no access). */
   deadFrames?: number[];
+  /** Each frame's hostname, by frame id; the top frame is "jobs.example.com" and subframes "ats.example" unless given. */
+  hosts?: Record<number, string>;
 }
 
 function harness(fixture: string, engine?: Partial<EngineClient>, options: HarnessOptions = {}): Harness {
@@ -115,7 +119,7 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
       const request = message as ContentRequest;
       switch (request.type) {
         case "collect-fields":
-          return { fields: collectFields(target), uploads: collectUploads(target) };
+          return { fields: collectFields(target), uploads: collectUploads(target), host: options.hosts?.[frameId] ?? (frameId === 0 ? "jobs.example.com" : "ats.example") };
         case "describe-form":
           return { fields: collectFields(target), context: collectFormContext(target) };
         case "apply-fill":
@@ -1004,3 +1008,258 @@ describe("frames", () => {
     expect(await none.send({ type: "read-answers" })).toMatchObject({ ok: false, error: "page-unsupported" });
   });
 });
+
+describe("fields assigned by hand and remembered per site", () => {
+  async function scanned(h: Harness): Promise<Extract<ScanResponse, { ok: true }>> {
+    const scan = (await h.send({ type: "scan-page" })) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    return scan;
+  }
+
+  async function ready(fixture: string, engine?: Partial<EngineClient>, options: HarnessOptions = {}): Promise<Harness> {
+    const h = harness(fixture, engine, options);
+    await h.send({ type: "save-profile", profile });
+    await h.send({ type: "save-settings", settings: { ...settings, useModel: engine !== undefined } });
+    return h;
+  }
+
+  it("offers a field nobody could map the keys it may take, plans the one the user picks, and recalls it on the next scan before the rules and the model", async () => {
+    const h = await ready("job-application.html", {});
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    expect(pronouns.choices).toEqual(
+      expect.arrayContaining([
+        { key: "identity.lastName", entry: 0, label: "Last name", group: "Identity" },
+        { key: "address.city", entry: 0, label: "City", group: "Address" },
+      ]),
+    );
+    // Only keys the profile has a value for.
+    expect(pronouns.choices.some((c) => c.key === "contact.phone")).toBe(false);
+
+    const assigned = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 })) as AssignFieldResponse;
+    if (!assigned.ok) throw new Error(assigned.message);
+    expect(assigned.remembered).toBe(true);
+    expect(assigned.plan.assignments).toEqual([
+      expect.objectContaining({ ref: pronouns.ref, key: "identity.lastName", value: "Lovelace", source: "user", label: "Preferred pronouns" }),
+    ]);
+
+    // Stored: the site, the field's signature, the key. Never a value.
+    const stored = JSON.stringify(h.storage.get(SITE_MAPPINGS_KEY));
+    expect(stored).toContain("jobs.example.com");
+    expect(stored).toContain("identity.lastName");
+    expect(stored).not.toContain("Lovelace");
+    expect(stored).not.toContain(pronouns.ref);
+
+    (h.engine.mapFields as ReturnType<typeof vi.fn>).mockClear();
+    const again = await scanned(h);
+    expect(again.plan.assignments.find((a) => a.ref === pronouns.ref)).toMatchObject({ value: "Lovelace", source: "user" });
+    expect(again.unmapped.map((u) => u.label)).not.toContain("Preferred pronouns");
+    const offered = (h.engine.mapFields as ReturnType<typeof vi.fn>).mock.calls[0]![0] as CollectedField[];
+    expect(offered.map((f) => f.name)).toEqual(["motivation"]);
+  });
+
+  it("refuses a key the field would never take, and asks for a new scan when the scan is gone", async () => {
+    const h = await ready("job-application.html");
+    const scan = await scanned(h);
+    const motivation = scan.unmapped.find((u) => u.label === "Why do you want to work here?")!;
+    const refused = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: motivation.ref, key: "address.city", entry: 0 })) as AssignFieldResponse;
+    expect(refused).toMatchObject({ ok: false, error: "not-assignable" });
+    const kind = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: motivation.ref, key: "resume", entry: 0 })) as AssignFieldResponse;
+    expect(kind).toMatchObject({ ok: false, error: "not-assignable" });
+    const otherTab = (await h.send({ type: "assign-field", tabId: 99, ref: motivation.ref, key: "address.city", entry: 0 })) as AssignFieldResponse;
+    expect(otherTab).toMatchObject({ ok: false, error: "scan-expired" });
+    const unknown = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: "#nope", key: "address.city", entry: 0 })) as AssignFieldResponse;
+    expect(unknown).toMatchObject({ ok: false, error: "scan-expired" });
+    expect(h.storage.has(SITE_MAPPINGS_KEY)).toBe(false);
+  });
+
+  it("never lets a hand-picked key reach a blocked field", async () => {
+    const h = await ready('<form><label>Password <input type="password" name="pw"></label><label>Nickname <input name="nick"></label></form>');
+    const scan = await scanned(h);
+    const blocked = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: "form > label:nth-of-type(1) > input", key: "identity.firstName", entry: 0 })) as AssignFieldResponse;
+    expect(blocked.ok).toBe(false);
+  });
+
+  it("remembers the model's mappings the user kept and filled, not the ones left unticked, and skips the model for them next time", async () => {
+    const h = await ready("job-application.html", {
+      mapFields: vi.fn(async (fields: CollectedField[]) =>
+        fields.map((field): FieldMapping => ({ ref: field.ref, key: field.name === "pronouns" ? "identity.lastName" : "answer.none", entry: 0, source: "model", confidence: 0.6 })),
+      ),
+    });
+    const scan = await scanned(h);
+    const kept = scan.plan.assignments.find((a) => a.source === "model")!;
+    expect(kept.value).toBe("Lovelace");
+    const rules = scan.plan.assignments.filter((a) => a.source === "heuristic");
+    await h.send({ type: "fill-page", tabId: scan.tabId, requests: [kept, ...rules].map((a) => ({ ref: a.ref, value: a.value })) });
+
+    const stored = JSON.stringify(h.storage.get(SITE_MAPPINGS_KEY));
+    expect(stored).toContain('"source":"model"');
+    // The rules' own mappings are never remembered: a fix to the rules takes effect.
+    expect((h.storage.get(SITE_MAPPINGS_KEY) as { sites: Record<string, { entries: unknown[] }> }).sites["jobs.example.com"]!.entries).toHaveLength(1);
+
+    (h.engine.mapFields as ReturnType<typeof vi.fn>).mockClear();
+    const again = await scanned(h);
+    // Recalled for the field, which now holds the fill's value and so is skipped rather than planned again.
+    expect(again.plan.skipped.find((skip) => skip.ref === kept.ref)).toMatchObject({ key: "identity.lastName", reason: "already-filled" });
+    const offered = (h.engine.mapFields as ReturnType<typeof vi.fn>).mock.calls[0]![0] as CollectedField[];
+    expect(offered.map((f) => f.name)).toEqual(["motivation"]);
+  });
+
+  it("remembers nothing from a fill that left the model's mapping unticked", async () => {
+    const h = await ready("job-application.html", {
+      mapFields: vi.fn(async (fields: CollectedField[]) =>
+        fields.filter((f) => f.name === "pronouns").map((field): FieldMapping => ({ ref: field.ref, key: "identity.lastName", entry: 0, source: "model", confidence: 0.6 })),
+      ),
+    });
+    const scan = await scanned(h);
+    const rules = scan.plan.assignments.filter((a) => a.source === "heuristic");
+    await h.send({ type: "fill-page", tabId: scan.tabId, requests: rules.map((a) => ({ ref: a.ref, value: a.value })) });
+    expect(h.storage.has(SITE_MAPPINGS_KEY)).toBe(false);
+  });
+
+  it("assigns a document kind to an upload nobody could place", async () => {
+    const h = await ready('<form><label>Pronouns <input name="pronouns"></label><label>Supporting file <input type="file" name="extra"></label></form>');
+    await h.send({ type: "add-document", document: cv });
+    const scan = await scanned(h);
+    const extra = scan.unmapped.find((u) => u.label === "Supporting file")!;
+    expect(extra.choices).toEqual([{ key: "resume", entry: 0, label: "Resume / CV", group: "Documents" }]);
+    const assigned = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: extra.ref, key: "resume", entry: 0 })) as AssignFieldResponse;
+    if (!assigned.ok) throw new Error(assigned.message);
+    expect(assigned.plan.attachments).toEqual([expect.objectContaining({ ref: extra.ref, kind: "resume", fileName: "cv.pdf", source: "user" })]);
+    const refused = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: extra.ref, key: "contact.email", entry: 0 })) as AssignFieldResponse;
+    expect(refused).toMatchObject({ ok: false, error: "not-assignable" });
+
+    const again = await scanned(h);
+    expect(again.plan.attachments.find((a) => a.ref === extra.ref)).toMatchObject({ kind: "resume", source: "user" });
+  });
+
+  it("keeps an embedded form's fields under the frame's own host, and remembers nothing for a page without one", async () => {
+    const h = await ready('<html><body><h1>Careers</h1><iframe src="https://ats.example/job"></iframe></body></html>', undefined, {
+      frames: { 42: "job-application.html" },
+    });
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 });
+    expect(Object.keys((h.storage.get(SITE_MAPPINGS_KEY) as { sites: object }).sites)).toEqual(["ats.example"]);
+
+    const local = await ready("job-application.html", undefined, { hosts: { 0: "" } });
+    const localScan = await scanned(local);
+    const field = localScan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    const assigned = (await local.send({ type: "assign-field", tabId: localScan.tabId, ref: field.ref, key: "identity.lastName", entry: 0 })) as AssignFieldResponse;
+    expect(assigned).toMatchObject({ ok: true, remembered: false });
+    expect(local.storage.has(SITE_MAPPINGS_KEY)).toBe(false);
+  });
+
+  it("lists the remembered sites and forgets one or all", async () => {
+    const h = await ready("job-application.html");
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 });
+    const listed = (await h.send({ type: "list-site-mappings" })) as SiteMappingsResponse;
+    expect(listed.sites).toEqual([{ host: "jobs.example.com", fields: 1, updated: expect.any(Number) }]);
+    const other = (await h.send({ type: "clear-site-mappings", host: "other.example" })) as SiteMappingsResponse;
+    expect(other.sites).toHaveLength(1);
+    const cleared = (await h.send({ type: "clear-site-mappings", host: "jobs.example.com" })) as SiteMappingsResponse;
+    expect(cleared.sites).toEqual([]);
+    const again = await scanned(h);
+    expect(again.unmapped.map((u) => u.label)).toContain("Preferred pronouns");
+    await h.send({ type: "assign-field", tabId: again.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 });
+    expect(((await h.send({ type: "clear-site-mappings" })) as SiteMappingsResponse).sites).toEqual([]);
+  });
+
+  it("still fills a hand-picked field when the choice cannot be stored", async () => {
+    const h = await ready("job-application.html", undefined, { failWrites: new Set([SITE_MAPPINGS_KEY]) });
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    const assigned = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 })) as AssignFieldResponse;
+    expect(assigned).toMatchObject({ ok: true, remembered: false });
+    expect(assigned.ok && assigned.plan.assignments[0]?.value).toBe("Lovelace");
+  });
+
+  it("forgets a remembered model mapping the user unticked, so the model is asked again, but keeps the user's own choices", async () => {
+    const model = vi.fn(async (fields: CollectedField[]) =>
+      fields.filter((f) => f.name === "pronouns").map((field): FieldMapping => ({ ref: field.ref, key: "identity.lastName", entry: 0, source: "model", confidence: 0.6 })),
+    );
+    const h = await ready("job-application.html", { mapFields: model });
+    const first = await scanned(h);
+    const kept = first.plan.assignments.find((a) => a.source === "model")!;
+    await h.send({ type: "fill-page", tabId: first.tabId, requests: [{ ref: kept.ref, value: kept.value }] });
+    h.document.querySelector<HTMLInputElement>("[name=pronouns]")!.value = "";
+    await h.send({ type: "save-settings", settings: { ...settings, useModel: false } });
+
+    const second = await scanned(h);
+    expect(second.plan.assignments.find((a) => a.ref === kept.ref)?.source).toBe("model");
+    // Unticked at the fill: the recalled model mapping is forgotten.
+    await h.send({ type: "fill-page", tabId: second.tabId, requests: [] });
+    const third = await scanned(h);
+    expect(third.unmapped.map((u) => u.label)).toContain("Preferred pronouns");
+
+    // A choice of the user's own survives an unticked fill.
+    await h.send({ type: "assign-field", tabId: third.tabId, ref: kept.ref, key: "identity.firstName", entry: 0 });
+    const fourth = await scanned(h);
+    await h.send({ type: "fill-page", tabId: fourth.tabId, requests: [] });
+    expect((await scanned(h)).plan.assignments.find((a) => a.ref === kept.ref)?.source).toBe("user");
+  });
+
+  it("lets a remembered key whose value left the profile give way to the rules, and keeps the entry for when it returns", async () => {
+    const h = await ready("job-application.html");
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 });
+    await h.send({ type: "save-profile", profile: { ...profile, identity: { firstName: "Ada" } } });
+    const without = await scanned(h);
+    expect(without.unmapped.map((u) => u.label)).toContain("Preferred pronouns");
+    expect(without.plan.skipped.some((s) => s.ref === pronouns.ref)).toBe(false);
+    expect(JSON.stringify(h.storage.get(SITE_MAPPINGS_KEY))).toContain("identity.lastName");
+    // Nor can a key without a value be assigned.
+    const refused = (await h.send({ type: "assign-field", tabId: without.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 })) as AssignFieldResponse;
+    expect(refused).toMatchObject({ ok: false, error: "not-assignable" });
+    await h.send({ type: "save-profile", profile });
+    expect((await scanned(h)).plan.assignments.find((a) => a.ref === pronouns.ref)?.source).toBe("user");
+  });
+
+  it("numbers identical fields across frames of one host, so a choice in one frame stays there", async () => {
+    const h = await ready("job-application.html", undefined, { frames: { 42: "job-application.html" }, hosts: { 0: "jobs.example.com", 42: "jobs.example.com" } });
+    const scan = await scanned(h);
+    const inFrame = scan.unmapped.find((u) => u.label === "Preferred pronouns" && u.ref.startsWith("42@"))!;
+    await h.send({ type: "assign-field", tabId: scan.tabId, ref: inFrame.ref, key: "identity.lastName", entry: 0 });
+    const again = await scanned(h);
+    expect(again.plan.assignments.filter((a) => a.source === "user").map((a) => a.ref)).toEqual([inFrame.ref]);
+    expect(again.unmapped.some((u) => u.label === "Preferred pronouns" && !u.ref.startsWith("42@"))).toBe(true);
+  });
+
+  it("plans an assignment against the page as it is now, not as it was scanned", async () => {
+    const h = await ready("job-application.html");
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    h.document.querySelector<HTMLInputElement>("[name=pronouns]")!.value = "she/her";
+    const assigned = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 })) as AssignFieldResponse;
+    if (!assigned.ok) throw new Error(assigned.message);
+    expect(assigned.plan.assignments).toEqual([]);
+    expect(assigned.plan.skipped).toEqual([expect.objectContaining({ ref: pronouns.ref, reason: "already-filled" })]);
+    expect(assigned.remembered).toBe(false);
+    expect(h.storage.has(SITE_MAPPINGS_KEY)).toBe(false);
+    h.document.querySelector("[name=pronouns]")!.remove();
+    const gone = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 })) as AssignFieldResponse;
+    expect(gone).toMatchObject({ ok: false, error: "scan-expired" });
+  });
+
+  it("refuses a document kind the user has no document of", async () => {
+    const h = await ready('<form><label>Pronouns <input name="pronouns"></label><label>Supporting file <input type="file" name="extra"></label></form>');
+    await h.send({ type: "add-document", document: cv });
+    const scan = await scanned(h);
+    const extra = scan.unmapped.find((u) => u.label === "Supporting file")!;
+    const refused = (await h.send({ type: "assign-field", tabId: scan.tabId, ref: extra.ref, key: "portfolio", entry: 0 })) as AssignFieldResponse;
+    expect(refused).toMatchObject({ ok: false, error: "not-assignable" });
+  });
+
+  it("forgets nothing when asked to forget a host that is not a string", async () => {
+    const h = await ready("job-application.html");
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns")!;
+    await h.send({ type: "assign-field", tabId: scan.tabId, ref: pronouns.ref, key: "identity.lastName", entry: 0 });
+    const kept = (await h.send({ type: "clear-site-mappings", host: null })) as SiteMappingsResponse;
+    expect(kept.sites).toHaveLength(1);
+  });
+});
+

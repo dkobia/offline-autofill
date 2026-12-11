@@ -3,7 +3,7 @@
 
 import type { FillOutcome, FillPlan } from "@offline-autofill/core";
 import type { Assignment, Attachment, AttachmentChoice, MappingSource, SkipReason } from "@offline-autofill/core";
-import type { EngineErrorCode, ScanResponse } from "@offline-autofill/shared";
+import type { AssignChoice, AssignFieldResponse, EngineErrorCode, ScanResponse } from "@offline-autofill/shared";
 
 /** One stored document the user may attach to an upload row. */
 export interface FileChoice {
@@ -169,4 +169,94 @@ export function fillButtonText(fields: number, files = 0): string {
     parts.push(`${fields > 0 ? "attach" : "Attach"} ${plural(files, "file")}`);
   }
   return parts.join(", ");
+}
+
+// ---- Assigning a field nobody could map ----------------------------------------------
+
+/** The picker's first option, which assigns nothing. */
+export const ASSIGN_PLACEHOLDER = "Assign…";
+/** Said in place of a picker when nothing the user has fits the field, or the upload. */
+export function nothingFitsText(upload: boolean): string {
+  return upload ? "no stored document fits; add one under Documents" : "nothing in your profile fits";
+}
+
+export interface ChoiceGroup {
+  group: string;
+  options: { value: string; label: string }[];
+}
+
+/** One string per choice for an option's value: the key, then its entry. */
+export function choiceValue(choice: Pick<AssignChoice, "key" | "entry">): string {
+  return `${choice.key}@${choice.entry}`;
+}
+
+/** The key and entry an option's value names, or undefined for the placeholder or anything malformed. */
+export function parseChoiceValue(value: string): { key: string; entry: number } | undefined {
+  const at = value.lastIndexOf("@");
+  if (at <= 0) {
+    return undefined;
+  }
+  const entry = Number(value.slice(at + 1));
+  return Number.isInteger(entry) && entry >= 0 ? { key: value.slice(0, at), entry } : undefined;
+}
+
+/** The choices as optgroups, in the order the background gave them. */
+export function choiceGroups(choices: readonly AssignChoice[]): ChoiceGroup[] {
+  const groups: ChoiceGroup[] = [];
+  for (const choice of choices) {
+    let group = groups.find((candidate) => candidate.group === choice.group);
+    if (!group) {
+      group = { group: choice.group, options: [] };
+      groups.push(group);
+    }
+    group.options.push({ value: choiceValue(choice), label: choice.label });
+  }
+  return groups;
+}
+
+type ScanOk = Extract<ScanResponse, { ok: true }>;
+
+/**
+ * The scan with the user's assignment in it: the field's new row joins the
+ * plan and leaves "Not recognized". A choice the plan could not use (no
+ * matching option, already filled) leaves the scan as it was, so the user
+ * can pick another; the run status says why.
+ */
+export function withAssigned(scan: ScanOk, ref: string, plan: FillPlan): ScanOk {
+  const assignments = plan.assignments.filter((assignment) => assignment.ref === ref);
+  const attachments = plan.attachments.filter((attachment) => attachment.ref === ref);
+  if (assignments.length === 0 && attachments.length === 0) {
+    return scan;
+  }
+  return {
+    ...scan,
+    plan: {
+      assignments: [...scan.plan.assignments.filter((assignment) => assignment.ref !== ref), ...assignments],
+      attachments: [...scan.plan.attachments.filter((attachment) => attachment.ref !== ref), ...attachments],
+      skipped: scan.plan.skipped.filter((skip) => skip.ref !== ref),
+    },
+    unmapped: scan.unmapped.filter((field) => field.ref !== ref),
+  };
+}
+
+const MAX_STATUS_LABEL = 32;
+
+function shortLabel(label: string): string {
+  return label.length > MAX_STATUS_LABEL ? `${label.slice(0, MAX_STATUS_LABEL - 1)}…` : label;
+}
+
+/**
+ * The run-status line after an assignment. Added: the scan's counts, which
+ * the new row changed, and whether the choice is remembered. Not added: why,
+ * with the field named (shortened, so the line stays one or two lines).
+ */
+export function assignedText(response: AssignFieldResponse, label: string, scan: ScanOk): string {
+  if (!response.ok) {
+    return response.message;
+  }
+  const skip = response.plan.skipped[0];
+  if (response.plan.assignments.length === 0 && response.plan.attachments.length === 0) {
+    return `“${shortLabel(label)}” can’t take that${skip ? `: ${skipText(skip.reason)}` : ""}.`;
+  }
+  return `${scanSummary(scan)}${response.remembered ? " · remembered for this site" : ""}`;
 }

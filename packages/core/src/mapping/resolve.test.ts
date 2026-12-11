@@ -156,4 +156,59 @@ describe("resolveMappings with saved answers", () => {
     const kept = await resolveMappings(fields, fits, { answers });
     expect(kept.mappings.find((m) => m.ref === pronouns.ref)).toMatchObject({ key: "answer.a2", source: "model" });
   });
+
+  describe("with remembered mappings", () => {
+    const first = fields.find((f) => f.name === "applicant_first")!;
+    const pronouns = fields.find((f) => f.name === "pronouns")!;
+    const motivation = fields.find((f) => f.name === "motivation")!;
+
+    it("lets the user's choice beat the rules", async () => {
+      const remembered = new Map([[first.ref, { key: "identity.lastName" as const, entry: 0, source: "user" as const }]]);
+      const result = await resolveMappings(fields, undefined, { remembered });
+      const mapping = result.mappings.find((m) => m.ref === first.ref)!;
+      expect(mapping).toMatchObject({ key: "identity.lastName", source: "user", confidence: 1 });
+    });
+
+    it("lets a kept model mapping fill only what the rules leave, without asking the model again", async () => {
+      const mapper: FieldMapper = { name: "fake", mapFields: vi.fn(async () => []) };
+      const remembered = new Map([
+        [first.ref, { key: "identity.lastName" as const, entry: 0, source: "model" as const }],
+        [pronouns.ref, { key: "identity.firstName" as const, entry: 0, source: "model" as const }],
+        [motivation.ref, { key: "employment.description" as const, entry: 0, source: "model" as const }],
+      ]);
+      const result = await resolveMappings(fields, mapper, { remembered });
+      expect(result.mappings.find((m) => m.ref === first.ref)!.source).toBe("heuristic");
+      expect(result.mappings.find((m) => m.ref === pronouns.ref)).toMatchObject({ key: "identity.firstName", source: "model" });
+      expect(result.unmapped).toEqual([]);
+      expect(result.usedModel).toBe(false);
+      expect(mapper.mapFields).not.toHaveBeenCalled();
+    });
+
+    it("drops a remembered key that no longer fits, and the field goes to the model", async () => {
+      const mapper: FieldMapper = { name: "fake", mapFields: vi.fn(async () => []) };
+      const remembered = new Map([
+        [motivation.ref, { key: "address.city" as const, entry: 0, source: "user" as const }],
+        [pronouns.ref, { key: "answer.deleted" as const, entry: 0, source: "user" as const }],
+      ]);
+      const result = await resolveMappings(fields, mapper, { remembered });
+      expect(result.mappings.some((m) => m.source === "user")).toBe(false);
+      const sent = (mapper.mapFields as ReturnType<typeof vi.fn>).mock.calls[0]![0] as typeof fields;
+      expect(sent.map((f) => f.name)).toEqual(["pronouns", "motivation"]);
+    });
+
+    it("keeps the page's order wherever each mapping came from", async () => {
+      const remembered = new Map([[motivation.ref, { key: "employment.description" as const, entry: 0, source: "user" as const }]]);
+      const result = await resolveMappings(fields, undefined, { remembered });
+      const order = fields.map((f) => f.ref);
+      const positions = result.mappings.map((m) => order.indexOf(m.ref));
+      expect(positions).toEqual([...positions].sort((x, y) => x - y));
+      expect(result.mappings.at(-1)!.ref).not.toBe(result.mappings[0]!.ref);
+    });
+
+    it("never recalls a document kind for a field", async () => {
+      const remembered = new Map([[pronouns.ref, { key: "resume" as const, entry: 0, source: "user" as const }]]);
+      const result = await resolveMappings(fields, undefined, { remembered });
+      expect(result.unmapped.map((f) => f.name)).toContain("pronouns");
+    });
+  });
 });

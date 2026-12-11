@@ -160,3 +160,31 @@ describe("question-shaped uploads", () => {
     expect(mapper.mapUploads).toHaveBeenCalledOnce();
   });
 });
+
+describe("resolveUploads with remembered kinds", () => {
+  it("lets the user's choice beat the rules and a kept model kind skip the model", async () => {
+    const resume = upload({ ref: "#cv", label: "Resume" });
+    const extra = upload({ ref: "#extra", label: "Additional file" });
+    const mapper: UploadMapper = { name: "fake", mapUploads: vi.fn(async () => []) };
+    const remembered = new Map([
+      ["#cv", { key: "coverLetter" as const, entry: 0, source: "user" as const }],
+      ["#extra", { key: "portfolio" as const, entry: 0, source: "model" as const }],
+    ]);
+    const result = await resolveUploads([resume, extra], mapper, { remembered });
+    expect(result.mappings.map((m) => [m.ref, m.kind, m.source])).toEqual([
+      ["#cv", "coverLetter", "user"],
+      ["#extra", "portfolio", "model"],
+    ]);
+    expect(mapper.mapUploads).not.toHaveBeenCalled();
+  });
+
+  it("ignores a remembered key that is not a document kind, and never recalls a blocked upload", async () => {
+    const remembered = new Map([
+      ["#a", { key: "contact.email" as const, entry: 0, source: "user" as const }],
+      ["#id", { key: "resume" as const, entry: 0, source: "user" as const }],
+    ]);
+    const result = await resolveUploads([upload({ ref: "#a", label: "Additional file" }), upload({ ref: "#id", label: "Passport scan" })], undefined, { remembered });
+    expect(result.mappings).toEqual([]);
+    expect(result.blocked.map((u) => u.ref)).toEqual(["#id"]);
+  });
+});

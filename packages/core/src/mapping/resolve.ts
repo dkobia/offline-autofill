@@ -4,9 +4,11 @@
 
 import type { CollectedField } from "../forms/collect";
 import { assessField } from "../forms/sensitivity";
-import type { AnswerSpec } from "../profile/answers";
+import { isAnswerKey, type AnswerSpec } from "../profile/answers";
 import { isProfileKey } from "../profile/keys";
 import { isThirdParty, keyFitsField, mapByHeuristics } from "./heuristics";
+import { MODEL_CONFIDENCE } from "./parse";
+import { rememberedFitsField, type RememberedMapping } from "./remembered";
 import type { FieldMapping } from "./types";
 
 /** What a mapper is given beside the fields: the saved answers as keys and questions, and a way to cancel. */
@@ -30,6 +32,14 @@ export interface ResolveOptions {
   /** The saved answers, value-free; matched by the rules first, offered to the mapper after. */
   answers?: readonly AnswerSpec[];
   signal?: AbortSignal;
+  /**
+   * What the user confirmed on this site before, by ref. The user's own
+   * choices beat the rules; a model mapping the user kept fills only what
+   * the rules leave, in place of asking the model again. Each is checked
+   * against the field as any other mapping is, and dropped if it no
+   * longer fits.
+   */
+  remembered?: ReadonlyMap<string, RememberedMapping>;
 }
 
 export interface ResolveResult {
@@ -56,10 +66,38 @@ export function eligibleFields(fields: CollectedField[]): { eligible: CollectedF
   return { eligible, blocked };
 }
 
+/** The remembered mappings of one source that still fit their fields, and the fields they leave. */
+function recall(
+  fields: CollectedField[],
+  remembered: ReadonlyMap<string, RememberedMapping>,
+  source: RememberedMapping["source"],
+  answers: readonly AnswerSpec[],
+): { mapped: FieldMapping[]; rest: CollectedField[] } {
+  const mapped: FieldMapping[] = [];
+  const rest: CollectedField[] = [];
+  for (const field of fields) {
+    const found = remembered.get(field.ref);
+    if (found && found.source === source && (isProfileKey(found.key) || isAnswerKey(found.key)) && rememberedFitsField(field, found, answers)) {
+      mapped.push({ ref: field.ref, key: found.key, entry: found.entry, source, confidence: source === "user" ? 1 : MODEL_CONFIDENCE });
+    } else {
+      rest.push(field);
+    }
+  }
+  return { mapped, rest };
+}
+
 export async function resolveMappings(fields: CollectedField[], mapper?: FieldMapper, options: ResolveOptions = {}): Promise<ResolveResult> {
   const answers = options.answers ?? [];
+  const remembered = options.remembered ?? new Map<string, RememberedMapping>();
   const { eligible, blocked } = eligibleFields(fields);
-  const { mapped, unmapped } = mapByHeuristics(eligible, answers);
+  const chosen = recall(eligible, remembered, "user", answers);
+  const rules = mapByHeuristics(chosen.rest, answers);
+  const kept = recall(rules.unmapped, remembered, "model", answers);
+  // In the page's order, wherever each mapping came from, so the review reads like the form.
+  const order = new Map(eligible.map((field, index) => [field.ref, index]));
+  const byPage = (a: FieldMapping, b: FieldMapping) => (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0);
+  const mapped = [...chosen.mapped, ...rules.mapped, ...kept.mapped].sort(byPage);
+  const unmapped = kept.rest;
   if (!mapper || unmapped.length === 0) {
     return { mappings: mapped, unmapped, blocked, usedModel: false };
   }
@@ -82,7 +120,7 @@ export async function resolveMappings(fields: CollectedField[], mapper?: FieldMa
   const stillUnmapped = unmapped.filter((field) => !modelRefs.has(field.ref));
   // The model is told to count entries from 0, so its answers need no shift.
   return {
-    mappings: [...mapped, ...fromModel],
+    mappings: [...mapped, ...fromModel].sort(byPage),
     unmapped: stillUnmapped,
     blocked,
     usedModel: true,

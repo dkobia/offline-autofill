@@ -61,7 +61,7 @@ async function mapUploads(input: FormInput, mapper: UploadMapper | undefined, si
   const uploads = collectUploads(loadPage(input));
   const { eligible } = eligibleUploads(uploads);
   const leftByRules = new Set(mapUploadsByHeuristics(eligible).unmapped.map((upload) => upload.ref));
-  const result = await resolveUploads(uploads, mapper, signal);
+  const result = await resolveUploads(uploads, mapper, { signal });
   const byRef = new Map(result.mappings.map((mapping) => [mapping.ref, mapping]));
   const blocked = new Set(result.blocked.map((upload) => upload.ref));
   return uploads.map((upload) => {

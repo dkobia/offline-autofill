@@ -2,7 +2,7 @@
 
 **Offline Autofill**
 
-Last updated: 11 September 2026
+Last updated: 11 December 2026
 
 ## Summary
 
@@ -24,7 +24,12 @@ Each file may be up to 10 MB; the extension asks for the `unlimitedStorage` perm
 
 Settings (the selected engine, its localhost address, the model name, and the filling options) are stored the same way.
 
-Removing the extension deletes all of it: the profile, the documents, and the settings.
+When you assign a profile item to a field by hand, or fill a field the model recognized, the extension remembers that choice for the site, so the next visit to it needs neither you nor the model.
+For each such field it keeps the site's hostname (for example `jobs.example.com`, never the page's full address), a description of the field (its type, `name` and `id` attributes, label, and section heading), and which profile item, saved answer, or document kind it takes.
+It never keeps the value that was filled.
+These are stored the same way, as plain data, and the extension's settings list the sites and let you forget one or all of them.
+
+Removing the extension deletes all of it: the profile, the documents, the remembered fields, and the settings.
 
 If you use Chrome's built-in model (Gemini Nano), the model itself is Chrome's, not the extension's: Chrome downloads it once, from Google, when you click **Download model** in the extension's status, stores it with the browser, and shares it with every site and extension that uses it.
 The extension never starts that download on its own, and removing the extension does not remove the model; Chrome manages it, and `chrome://on-device-internals` shows it.
@@ -33,6 +38,7 @@ The extension never starts that download on its own, and removing the extension 
 
 When you click **Scan this page**, the extension reads the structure of the form on that page: field labels, names, types, dropdown options, and the labels and accepted file types of its upload controls.
 To describe the form, it also reads the page title, headings, paragraph text, button labels, and the labels of file-upload controls.
+It also notes the hostname of the page, and of each frame holding a form, to look up the fields you confirmed there before; the rest of the address is not read.
 This happens on your device.
 
 If you have enabled a model, the fields the built-in rules could not recognize are described to an on-device model: on Chrome, by default, the browser's built-in model, which runs inside Chrome on your device and sends nothing anywhere; or a local inference server that you run yourself, at an address on `localhost` or `127.0.0.1` that you configure in the extension's settings.
@@ -69,7 +75,7 @@ In addition, the address you configure is checked against a list of local hostna
 - **`webNavigation`** lets the extension list the frames of that one page, because application forms are often embedded from another site (a company careers page showing a Greenhouse or Lever form).
   It is used only when you scan or fill, only for the tab you are looking at, and only to find the frames to ask; the addresses it returns are not kept, shown, or sent anywhere.
   Chrome describes this permission as "Read your browsing history"; the extension reads no history.
-- **`storage`** keeps your profile, documents, and settings, as described above.
+- **`storage`** keeps your profile, documents, remembered fields, and settings, as described above.
 - **`unlimitedStorage`** lets the stored documents exceed the browser's default 10 MB allowance for extension storage.
 - **`sidePanel`** displays the extension's own interface. It does not read page content.
 - **Access to `localhost` and `127.0.0.1`** lets the extension reach the local inference server you run.

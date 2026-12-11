@@ -9,6 +9,7 @@ import { assessDocumentText, tokenize, type BlockReason } from "../forms/sensiti
 import { describeKinds, isDocumentKind, matchDocumentKind, PLANNABLE_KINDS, type DocumentKind } from "../documents/kinds";
 import { isQuestion } from "./heuristics";
 import { extractJson, MODEL_CONFIDENCE } from "./parse";
+import type { RememberedMapping } from "./remembered";
 import type { MappingSource } from "./types";
 
 /** A file input paired with the kind of document that should be attached to it. */
@@ -110,26 +111,61 @@ export function eligibleUploads(uploads: UploadField[]): { eligible: UploadField
   return { eligible, blocked };
 }
 
-export async function resolveUploads(uploads: UploadField[], mapper?: UploadMapper, signal?: AbortSignal): Promise<UploadResolveResult> {
+export interface ResolveUploadsOptions {
+  signal?: AbortSignal;
+  /**
+   * What the user confirmed on this site before, by ref: the user's own
+   * choices beat the rules, a kind the user kept from the model fills only
+   * what the rules leave. A remembered key that is not a document kind is
+   * ignored.
+   */
+  remembered?: ReadonlyMap<string, RememberedMapping>;
+}
+
+/** The remembered kinds of one source, and the uploads they leave. */
+function recallKinds(
+  uploads: UploadField[],
+  remembered: ReadonlyMap<string, RememberedMapping>,
+  source: RememberedMapping["source"],
+): { mapped: UploadMapping[]; rest: UploadField[] } {
+  const mapped: UploadMapping[] = [];
+  const rest: UploadField[] = [];
+  for (const upload of uploads) {
+    const found = remembered.get(upload.ref);
+    if (found && found.source === source && isDocumentKind(found.key)) {
+      mapped.push({ ref: upload.ref, kind: found.key, source, confidence: source === "user" ? 1 : MODEL_CONFIDENCE });
+    } else {
+      rest.push(upload);
+    }
+  }
+  return { mapped, rest };
+}
+
+export async function resolveUploads(uploads: UploadField[], mapper?: UploadMapper, options: ResolveUploadsOptions = {}): Promise<UploadResolveResult> {
+  const remembered = options.remembered ?? new Map<string, RememberedMapping>();
   const { eligible, blocked } = eligibleUploads(uploads);
-  const { mapped, unmapped } = mapUploadsByHeuristics(eligible);
+  const chosen = recallKinds(eligible, remembered, "user");
+  const rules = mapUploadsByHeuristics(chosen.rest);
+  const kept = recallKinds(rules.unmapped, remembered, "model");
+  const order = new Map(eligible.map((upload, index) => [upload.ref, index]));
+  const byPage = (a: UploadMapping, b: UploadMapping) => (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0);
+  const mapped = [...chosen.mapped, ...rules.mapped, ...kept.mapped].sort(byPage);
+  const unmapped = kept.rest;
   // An upload with no text at all gives the model nothing to reason from.
   const askable = unmapped.filter((upload) => upload.label || upload.name || upload.id || upload.sectionText);
   if (!mapper || askable.length === 0) {
     return { mappings: mapped, unmapped, blocked, usedModel: false };
   }
   const refs = new Set(askable.map((upload) => upload.ref));
-  const fromModel = (await mapper.mapUploads(askable, signal)).filter((mapping) => refs.has(mapping.ref));
+  const fromModel = (await mapper.mapUploads(askable, options.signal)).filter((mapping) => refs.has(mapping.ref));
   const modelRefs = new Set(fromModel.map((mapping) => mapping.ref));
   return {
-    mappings: [...mapped, ...fromModel],
+    mappings: [...mapped, ...fromModel].sort(byPage),
     unmapped: unmapped.filter((upload) => !modelRefs.has(upload.ref)),
     blocked,
     usedModel: true,
   };
 }
-
-// ---- The model's part -----------------------------------------------------------------
 
 export interface UploadPrompt {
   system: string;

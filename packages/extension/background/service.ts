@@ -19,25 +19,46 @@
 import {
   MAX_DOCUMENT_BYTES,
   applyAnswers,
+  assignableKeys,
+  assignableKinds,
   base64ByteLength,
   buildSummaryPrompt,
   describeAnswers,
   eligibleFields,
+  eligibleUploads,
+  forgetEntries,
+  forgetSites,
+  isAnswerKey,
+  isDocumentKind,
   isProfileEmpty,
+  isProfileKey,
   mergeFormContexts,
   normalizeDocuments,
   normalizeProfile,
+  normalizeSiteMappings,
   outlineForm,
   planFill,
   proposeAnswers,
+  recallMappings,
+  rememberMappings,
+  profileFillsField,
+  rememberedFitsField,
   resolveMappings,
   resolveUploads,
+  signItems,
+  siteKey,
+  siteList,
   type AnswerCandidate,
+  type AnswerSpec,
   type CollectedField,
   type FilePayload,
+  type FillPlan,
   type FormContext,
   type FormSummary,
   type Profile,
+  type RememberedEntry,
+  type RememberedMapping,
+  type SiteMappings,
   type StoredDocument,
   type SummaryInput,
   type UploadField,
@@ -46,6 +67,7 @@ import {
 import type {
   AddDocumentResponse,
   ApplyFillResponse,
+  AssignFieldResponse,
   BackgroundRequest,
   CollectFieldsResponse,
   ContentRequest,
@@ -66,6 +88,7 @@ import type {
   SaveAnswersResponse,
   ScanResponse,
   Settings,
+  SiteMappingsResponse,
   UnmappedField,
 } from "@offline-autofill/shared";
 import type { Platform } from "../platform/types";
@@ -76,6 +99,11 @@ import { qualifyRef, splitRef } from "./frame-refs";
 export const SETTINGS_KEY = "settings";
 export const PROFILE_KEY = "profile";
 export const DOCUMENTS_KEY = "documents";
+/**
+ * Fields the user confirmed, per site: a frame's hostname, the field's
+ * signature, and the key it takes. No value, no answer, no document.
+ */
+export const SITE_MAPPINGS_KEY = "site-mappings";
 /**
  * Ids whose bytes may exist without an index entry. An id is written here
  * before its bytes are touched (adding, removing) and cleared once the
@@ -93,6 +121,30 @@ export function documentDataKey(id: string): string {
 export const SUMMARY_TIMEOUT_MS = 90_000;
 /** Recent model descriptions, so a rescan of the same form after a fill is free. */
 export const SUMMARY_CACHE_MAX = 20;
+/** Tabs whose last scan is kept for assigning fields and learning from the fill. */
+export const SCAN_STATE_MAX = 8;
+
+/** Where a field or upload of a scan sits, for remembering it: its frame's site and its signature there. */
+interface SignedRef {
+  target: "field" | "upload";
+  signature: string;
+  ordinal: number;
+  host?: string;
+}
+
+/**
+ * What the background keeps of a tab's last scan: the fields and uploads,
+ * how each is signed, and how each was mapped. No value: the plan's values
+ * go to the panel and are not kept here. Lives and dies with the service
+ * worker; an assignment after it is gone asks for a new scan.
+ */
+interface ScanState {
+  fields: CollectedField[];
+  uploads: UploadField[];
+  signed: Map<string, SignedRef>;
+  /** How each field or upload was mapped, beyond the rules; `recalled` when it came from the site's memory. */
+  mapped: Map<string, RememberedMapping & { recalled?: true }>;
+}
 
 export interface BackgroundDeps {
   platform: Platform;
@@ -113,6 +165,8 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   const summaryCache = new Map<string, FormSummary>();
   /** Requests for the same key while one is in flight share its answer instead of queueing another. */
   const summaryInFlight = new Map<string, Promise<FormSummary | undefined>>();
+  /** Each tab's last scan, oldest first. */
+  const scans = new Map<number, ScanState>();
 
   platform.onMessage((message) => {
     const request = message as BackgroundRequest;
@@ -152,6 +206,17 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         return readAnswers(Array.isArray(request.planned) ? request.planned : []);
       case "save-answers":
         return saveAnswers(Array.isArray(request.chosen) ? request.chosen : []);
+      case "assign-field":
+        return assignField(request.tabId, request.ref, request.key, request.entry);
+      case "list-site-mappings":
+        return loadSiteMappings().then((store): SiteMappingsResponse => ({ sites: siteList(store) }));
+      case "clear-site-mappings": {
+        // Every site only when no host is named; a host that is not a string forgets nothing.
+        const all = request.host === undefined;
+        return changeSiteMappings((store) => (all ? forgetSites(store) : typeof request.host === "string" ? forgetSites(store, request.host) : store)).then(
+          (store): SiteMappingsResponse => ({ sites: siteList(store) }),
+        );
+      }
       default:
         return undefined;
     }
@@ -173,6 +238,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   // two cards saved back to back, two panels adding) would drop one. They
   // run one after another instead.
   let documentWrites: Promise<unknown> = Promise.resolve();
+  let siteWrites: Promise<unknown> = Promise.resolve();
   let profileWrites: Promise<unknown> = Promise.resolve();
 
   /** Profile writes run one after another, so a save that reads, changes, and writes cannot lose another's change. */
@@ -180,6 +246,52 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     const next = profileWrites.then(run, run);
     profileWrites = next.catch(() => undefined);
     return next;
+  }
+
+  async function loadSiteMappings(): Promise<SiteMappings> {
+    return normalizeSiteMappings(await platform.getSetting(SITE_MAPPINGS_KEY, undefined));
+  }
+
+  /** Reads, changes, and writes the remembered fields under their own lock, so concurrent changes never lose one. */
+  function changeSiteMappings(change: (store: SiteMappings) => SiteMappings): Promise<SiteMappings> {
+    const next = siteWrites.then(async () => {
+      const before = await loadSiteMappings();
+      const after = change(before);
+      if (after !== before) {
+        await platform.setSetting(SITE_MAPPINGS_KEY, after);
+      }
+      return after;
+    });
+    siteWrites = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Remembers entries per site, and says whether they were stored; a failure costs only the next visit, never this fill. */
+  async function remember(entries: { host: string; entry: RememberedEntry }[]): Promise<boolean> {
+    if (entries.length === 0) {
+      return false;
+    }
+    const now = Date.now();
+    return changeSiteMappings((store) => entries.reduce((current, { host, entry }) => rememberMappings(current, host, [entry], now), store)).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  /** Forgets the remembered model mappings of these items, so the model is asked about them again. */
+  async function forgetModel(entries: { host: string; item: SignedRef }[]): Promise<void> {
+    if (entries.length === 0) {
+      return;
+    }
+    await changeSiteMappings((store) => entries.reduce((current, { host, item }) => forgetEntries(current, host, [item], "model"), store)).catch(() => undefined);
+  }
+
+  function keepScan(tabId: number, state: ScanState): void {
+    scans.delete(tabId);
+    scans.set(tabId, state);
+    if (scans.size > SCAN_STATE_MAX) {
+      scans.delete(scans.keys().next().value!);
+    }
   }
 
   function withDocumentLock<T>(run: () => Promise<T>): Promise<T> {
@@ -418,11 +530,50 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     if (answers.length === 0) {
       return { ok: false, error: "page-unsupported", message: "This page cannot be filled (browser pages and some restricted sites)." };
     }
-    const fields: CollectedField[] = answers.flatMap(({ frameId, answer }) => qualifyAll(frameId, listOf(answer.fields)));
-    // A content script loaded before this version answers without uploads.
-    const uploads: UploadField[] = answers.flatMap(({ frameId, answer }) => qualifyAll(frameId, listOf(answer.uploads)));
+    // A content script loaded before this version answers without uploads, or without a host.
+    const frames = answers.map(({ frameId, answer }) => ({
+      host: siteKey(answer.host),
+      fields: qualifyAll(frameId, listOf(answer.fields)),
+      uploads: qualifyAll(frameId, listOf(answer.uploads)),
+    }));
+    const fields: CollectedField[] = frames.flatMap((frame) => frame.fields);
+    const uploads: UploadField[] = frames.flatMap((frame) => frame.uploads);
     if (fields.length === 0 && uploads.length === 0) {
       return { ok: false, error: "no-fields", message: "No form fields found on this page." };
+    }
+
+    // Each frame is its own site: an application system embedded in a
+    // careers page keeps its fields under its own host. Only the fields the
+    // scan would offer are signed, so a hidden copy coming and going does
+    // not renumber the rest.
+    // Frames of one host share its entries, so they are signed together:
+    // identical fields in two such frames get different ordinals.
+    const sites = await loadSiteMappings();
+    const signed = new Map<string, SignedRef>();
+    const remembered = new Map<string, RememberedMapping>();
+    const storedKinds = new Set(documents.map((document) => document.kind));
+    const fieldsByRef = new Map(fields.map((field) => [field.ref, field]));
+    for (const host of new Set(frames.map((frame) => frame.host))) {
+      const mine = frames.filter((frame) => frame.host === host);
+      const items = signItems(
+        mine.flatMap((frame) => eligibleFields(frame.fields).eligible),
+        mine.flatMap((frame) => eligibleUploads(frame.uploads).eligible),
+      );
+      for (const item of items) {
+        const ref: SignedRef = { target: item.target, signature: item.signature, ordinal: item.ordinal };
+        if (host) ref.host = host;
+        signed.set(item.ref, ref);
+      }
+      // A remembered key the profile cannot fill now (its value is gone, or
+      // the dropdown has no option for it), or a kind with no stored
+      // document, gives way to the rules and the model, and the field is
+      // offered for assignment again; the entry stays for when it fits.
+      // Values are checked here, so the mapping layer never sees one.
+      for (const [ref, mapping] of recallMappings(sites, host, items)) {
+        const field = fieldsByRef.get(ref);
+        const usable = field ? profileFillsField(field, mapping, profile) : isDocumentKind(mapping.key) && storedKinds.has(mapping.key);
+        if (usable) remembered.set(ref, mapping);
+      }
     }
 
     const settings = await loadSettings();
@@ -448,10 +599,23 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         return run();
       }
     };
+    const answerSpecs = describeAnswers(profile.answers);
     const [resolved, resolvedUploads] = await Promise.all([
-      withModel((engine) => resolveMappings(fields, engine, { answers: describeAnswers(profile.answers) })),
-      withModel((engine) => resolveUploads(uploads, engine)),
+      withModel((engine) => resolveMappings(fields, engine, { answers: answerSpecs, remembered })),
+      withModel((engine) => resolveUploads(uploads, engine, { remembered })),
     ]);
+
+    const mapped = new Map<string, RememberedMapping & { recalled?: true }>();
+    const recalled = (ref: string, key: string, source: string) => remembered.get(ref)?.key === key && remembered.get(ref)?.source === source;
+    for (const mapping of resolved.mappings) {
+      if (mapping.source === "heuristic") continue;
+      mapped.set(mapping.ref, { key: mapping.key, entry: mapping.entry, source: mapping.source, ...(recalled(mapping.ref, mapping.key, mapping.source) ? { recalled: true as const } : {}) });
+    }
+    for (const mapping of resolvedUploads.mappings) {
+      if (mapping.source === "heuristic") continue;
+      mapped.set(mapping.ref, { key: mapping.kind, entry: 0, source: mapping.source, ...(recalled(mapping.ref, mapping.kind, mapping.source) ? { recalled: true as const } : {}) });
+    }
+    keepScan(tab.id, { fields, uploads, signed, mapped });
 
     const plan = planFill(fields, resolved.mappings, profile, {
       overwrite: settings.overwrite,
@@ -463,7 +627,10 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       plan,
       fieldCount: fields.length - resolved.blocked.length,
       uploadCount: resolvedUploads.mappings.length + resolvedUploads.unmapped.length,
-      unmapped: [...resolved.unmapped.map(unmappedOf), ...resolvedUploads.unmapped.map(unmappedUploadOf)],
+      unmapped: [
+        ...resolved.unmapped.map((field) => unmappedOf(field, profile, answerSpecs)),
+        ...resolvedUploads.unmapped.map((upload) => unmappedUploadOf(upload, [...storedKinds])),
+      ],
       blockedCount: resolved.blocked.length + resolvedUploads.blocked.length,
       usedModel: resolved.usedModel || resolvedUploads.usedModel,
     };
@@ -600,6 +767,104 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   }
 
   /**
+   * The user's own key for a field of the scan on screen. The choice is
+   * checked against the field as any mapping is (a crafted request cannot
+   * put a profile value where the rules would refuse it), remembered for
+   * the field's site, and planned on its own, so the panel can add the row
+   * without scanning again.
+   */
+  async function assignField(tabId: number, ref: string, key: string, entry: number): Promise<AssignFieldResponse> {
+    const state = scans.get(tabId);
+    const sign = state?.signed.get(ref);
+    if (!state || !sign) {
+      return { ok: false, error: "scan-expired", message: "Scan the page again to assign this field." };
+    }
+    const refuse: AssignFieldResponse = { ok: false, error: "not-assignable", message: "That can’t fill this field." };
+    const index = Number.isInteger(entry) && entry >= 0 ? entry : 0;
+    const [profile, documents, settings] = await Promise.all([loadProfile(), loadDocuments(), loadSettings()]);
+    let plan: FillPlan;
+    if (sign.target === "field") {
+      // The page as it is now: the user may have typed into the field since
+      // the scan, and the plan must not overwrite that unasked.
+      const field = await freshField(tabId, ref);
+      if (!field) {
+        return { ok: false, error: "scan-expired", message: "The field has changed since the scan. Scan the page again to assign it." };
+      }
+      if (
+        !(isProfileKey(key) || isAnswerKey(key)) ||
+        !rememberedFitsField(field, { key, entry: index }, describeAnswers(profile.answers)) ||
+        !profileFillsField(field, { key, entry: index }, profile)
+      ) {
+        return refuse;
+      }
+      plan = planFill([field], [{ ref, key, entry: index, source: "user", confidence: 1 }], profile, { overwrite: settings.overwrite });
+    } else {
+      const upload = state.uploads.find((candidate) => candidate.ref === ref);
+      if (!upload || !isDocumentKind(key) || !documents.some((document) => document.kind === key)) {
+        return refuse;
+      }
+      plan = planFill([], [], profile, {
+        overwrite: settings.overwrite,
+        attach: { uploads: [upload], mappings: [{ ref, kind: key, source: "user", confidence: 1 }], documents },
+      });
+    }
+    // Remembered only when the plan can use it now: a choice the field
+    // cannot take (it holds a value already) is not kept to fill it later
+    // unasked.
+    if (plan.assignments.length === 0 && plan.attachments.length === 0) {
+      return { ok: true, plan, remembered: false };
+    }
+    const chosen = { key: key as RememberedMapping["key"], entry: sign.target === "field" ? index : 0 };
+    state.mapped.set(ref, { ...chosen, source: "user" });
+    const remembered = sign.host
+      ? await remember([{ host: sign.host, entry: { target: sign.target, signature: sign.signature, ordinal: sign.ordinal, ...chosen, source: "user" } }])
+      : false;
+    return { ok: true, plan, remembered };
+  }
+
+  /** A field of the tab as its frame describes it now, or undefined when it is gone or no longer one the scan would offer. */
+  async function freshField(tabId: number, ref: string): Promise<CollectedField | undefined> {
+    const { frameId } = splitRef(ref);
+    const answer = await askFrame<CollectFieldsResponse>(tabId, frameId, { type: "collect-fields" });
+    const field = qualifyAll(frameId, listOf(answer?.fields)).find((candidate) => candidate.ref === ref);
+    return field && eligibleFields([field]).eligible.length === 1 ? field : undefined;
+  }
+
+  /**
+   * What the fill teaches the site's memory. The model's mappings the user
+   * kept and the fill wrote are remembered, so the next visit does not ask
+   * again; a remembered model mapping the user unticked is forgotten, so
+   * the next visit asks again rather than offering the same wrong key. The
+   * user's own choices are never forgotten here. Fields the fill wrote now
+   * hold a value, which a later assignment must respect.
+   */
+  async function learnFromFill(tabId: number, requested: ReadonlySet<string>, filled: string[]): Promise<void> {
+    const state = scans.get(tabId);
+    if (!state) {
+      return;
+    }
+    const written = new Set(filled);
+    for (const field of state.fields) {
+      if (written.has(field.ref)) field.hasValue = true;
+    }
+    const entries: { host: string; entry: RememberedEntry }[] = [];
+    const unticked: { host: string; item: SignedRef }[] = [];
+    for (const [ref, mapping] of state.mapped) {
+      const sign = state.signed.get(ref);
+      if (mapping.source !== "model" || !sign?.host) {
+        continue;
+      }
+      if (written.has(ref) && !mapping.recalled) {
+        entries.push({ host: sign.host, entry: { target: sign.target, signature: sign.signature, ordinal: sign.ordinal, key: mapping.key, entry: mapping.entry, source: "model" } });
+      } else if (!requested.has(ref) && mapping.recalled) {
+        unticked.push({ host: sign.host, item: sign });
+      }
+    }
+    await remember(entries);
+    await forgetModel(unticked);
+  }
+
+  /**
    * Values go to the tab as they are; documents are looked up by id and go
    * as files. A document removed since the scan fails its request here,
    * before the tab is asked. Each frame is written on its own, with the
@@ -636,6 +901,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       filled.push(...applied.outcome.filled.map((ref) => qualifyRef(frameId, ref)));
       failed.push(...applied.outcome.failed.map((failure) => ({ ...failure, ref: qualifyRef(frameId, failure.ref) })));
     }
+    await learnFromFill(tabId, new Set(requests.map((request) => request.ref)), filled);
     return { outcome: { filled, failed } };
   }
 }
@@ -670,14 +936,15 @@ function legacySafeContext(context: FormContext): FormContext {
   return { ...context, uploads: [], blockedUploads: [] };
 }
 
-function unmappedUploadOf(upload: UploadField): UnmappedField {
-  return { ref: upload.ref, label: upload.label ?? upload.name ?? upload.id ?? "File upload" };
+function unmappedUploadOf(upload: UploadField, storedKinds: DocumentKind[]): UnmappedField {
+  return { ref: upload.ref, label: upload.label ?? upload.name ?? upload.id ?? "File upload", choices: assignableKinds(storedKinds), upload: true };
 }
 
-function unmappedOf(field: CollectedField): UnmappedField {
+function unmappedOf(field: CollectedField, profile: Profile, answers: readonly AnswerSpec[]): UnmappedField {
   return {
     ref: field.ref,
     label: field.label ?? field.ariaLabel ?? field.placeholder ?? field.nearbyText ?? field.name ?? field.id ?? field.ref,
+    choices: assignableKeys(field, profile, answers),
   };
 }
 

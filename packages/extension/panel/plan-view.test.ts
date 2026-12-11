@@ -1,6 +1,19 @@
-import type { FillPlan } from "@offline-autofill/core";
+import type { AssignChoice, FillPlan } from "@offline-autofill/core";
 import { describe, expect, it } from "vitest";
-import { fillButtonText, fillSummary, modelErrorText, planRows, scanSummary, skipText } from "./plan-view";
+import {
+  assignedText,
+  choiceGroups,
+  choiceValue,
+  fillButtonText,
+  fillSummary,
+  modelErrorText,
+  nothingFitsText,
+  parseChoiceValue,
+  planRows,
+  scanSummary,
+  skipText,
+  withAssigned,
+} from "./plan-view";
 
 const plan: FillPlan = {
   assignments: [
@@ -58,7 +71,7 @@ describe("planRows", () => {
 describe("summaries", () => {
   it("counts fields, unrecognized, and blocked", () => {
     expect(
-      scanSummary({ ok: true, tabId: 1, plan, fieldCount: 5, uploadCount: 2, unmapped: [{ ref: "#u", label: "Pronouns" }], blockedCount: 2, usedModel: true }),
+      scanSummary({ ok: true, tabId: 1, plan, fieldCount: 5, uploadCount: 2, unmapped: [{ ref: "#u", label: "Pronouns", choices: [] }], blockedCount: 2, usedModel: true }),
     ).toBe("3 of 5 fields ready to fill · 1 of 2 files to attach · 1 not recognized · 2 never filled");
     expect(scanSummary({ ok: true, tabId: 1, plan, fieldCount: 1, uploadCount: 0, unmapped: [], blockedCount: 0, usedModel: false })).toBe(
       "3 of 1 field ready to fill",
@@ -97,3 +110,70 @@ describe("summaries", () => {
     );
   });
 });
+
+describe("assigning a field by hand", () => {
+  const choices: AssignChoice[] = [
+    { key: "identity.lastName", entry: 0, label: "Last name", group: "Identity" },
+    { key: "address.city", entry: 0, label: "City", group: "Address 1" },
+    { key: "address.city", entry: 1, label: "City", group: "Address 2" },
+    { key: "identity.firstName", entry: 0, label: "First name", group: "Identity" },
+  ];
+
+  it("groups the choices in the order given and encodes key and entry", () => {
+    expect(choiceGroups(choices)).toEqual([
+      { group: "Identity", options: [{ value: "identity.lastName@0", label: "Last name" }, { value: "identity.firstName@0", label: "First name" }] },
+      { group: "Address 1", options: [{ value: "address.city@0", label: "City" }] },
+      { group: "Address 2", options: [{ value: "address.city@1", label: "City" }] },
+    ]);
+  });
+
+  it("reads an option's value back, and nothing from the placeholder", () => {
+    expect(parseChoiceValue(choiceValue({ key: "answer.k3x@a" as const, entry: 0 }))).toEqual({ key: "answer.k3x@a", entry: 0 });
+    expect(parseChoiceValue("address.city@1")).toEqual({ key: "address.city", entry: 1 });
+    expect(parseChoiceValue("")).toBeUndefined();
+    expect(parseChoiceValue("address.city@-1")).toBeUndefined();
+    expect(parseChoiceValue("address.city")).toBeUndefined();
+  });
+
+  const base = {
+    ok: true as const,
+    tabId: 1,
+    plan,
+    fieldCount: 5,
+    uploadCount: 0,
+    unmapped: [{ ref: "#p", label: "Pronouns", choices }],
+    blockedCount: 0,
+    usedModel: false,
+  };
+
+  it("moves an assigned field from not recognized into the plan", () => {
+    const assignment = { ref: "#p", key: "identity.lastName" as const, entry: 0, value: "Lovelace", display: "Lovelace", source: "user" as const, confidence: 1, label: "Pronouns" };
+    const next = withAssigned(base, "#p", { assignments: [assignment], attachments: [], skipped: [] });
+    expect(next.unmapped).toEqual([]);
+    expect(next.plan.assignments.at(-1)).toEqual(assignment);
+    expect(planRows(next.plan).find((row) => row.ref === "#p")?.tag).toBe("you");
+  });
+
+  it("leaves the scan as it was when the plan could not use the choice", () => {
+    const skipped = { assignments: [], attachments: [], skipped: [{ ref: "#p", key: "identity.lastName" as const, reason: "no-option-match" as const }] };
+    expect(withAssigned(base, "#p", skipped)).toBe(base);
+    expect(assignedText({ ok: true, plan: skipped, remembered: false }, "Pronouns", base)).toBe("“Pronouns” can’t take that: no matching option.");
+    expect(assignedText({ ok: true, plan: { ...skipped, skipped: [{ ...skipped.skipped[0]!, reason: "already-filled" }] }, remembered: false }, "A".repeat(60), base)).toBe(
+      `“${"A".repeat(31)}…” can’t take that: already has a value.`,
+    );
+  });
+
+  it("says what happened", () => {
+    const assignment = { ref: "#p", key: "identity.lastName" as const, entry: 0, value: "L", display: "L", source: "user" as const, confidence: 1 };
+    const added = { assignments: [assignment], attachments: [], skipped: [] };
+    const next = withAssigned(base, "#p", added);
+    expect(assignedText({ ok: true, plan: added, remembered: true }, "Pronouns", next)).toBe(`${scanSummary(next)} · remembered for this site`);
+    expect(assignedText({ ok: true, plan: added, remembered: false }, "Pronouns", next)).toBe(scanSummary(next));
+    expect(nothingFitsText(true)).toContain("Documents");
+    expect(nothingFitsText(false)).toBe("nothing in your profile fits");
+    expect(assignedText({ ok: false, error: "scan-expired", message: "Scan the page again to assign this field." }, "Pronouns", base)).toBe(
+      "Scan the page again to assign this field.",
+    );
+  });
+});
+
