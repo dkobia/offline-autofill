@@ -99,6 +99,7 @@ import {
   SITES_LOCKED,
   UNLOCK_INTRO,
   answerApplies,
+  reloadOwnsProfile,
   autoLockChoices,
   encryptionView,
   fieldAtFault,
@@ -2178,8 +2179,7 @@ function forgetProtected(): void {
 async function reloadProtected(): Promise<void> {
   const reload = ++reloads;
   const sent = protectedGen;
-  const writesSent = profileWrites;
-  const writingAtSend = profileWritesPending > 0;
+  const writesAtSend = { sent: profileWrites, pending: profileWritesPending };
   const [profileResponse, documentsResponse] = (await Promise.all([
     platform.sendMessage({ type: "get-profile" }).catch(() => undefined),
     platform.sendMessage({ type: "list-documents" }).catch(() => undefined),
@@ -2195,7 +2195,7 @@ async function reloadProtected(): Promise<void> {
     return;
   }
   // A profile write sent before or during this read answers for the profile itself; this read may predate it.
-  const profileCurrent = !writingAtSend && profileWrites === writesSent && profileWritesPending === 0;
+  const profileCurrent = reloadOwnsProfile(writesAtSend, { sent: profileWrites, pending: profileWritesPending });
   if (profileResponse && profileCurrent && !state.profileDirty) {
     profile = normalizeProfile(profileResponse.profile);
     state = profileClean(state);
@@ -2591,12 +2591,13 @@ async function forgetSites(host?: string): Promise<void> {
 async function boot(): Promise<void> {
   const seen = vaultAnswers;
   const [settingsResponse, vaultResponse, profileResponse, documentsResponse, open, dismissed] = (await Promise.all([
-    platform.sendMessage({ type: "get-settings" }),
-    platform.sendMessage({ type: "vault-status" }),
-    platform.sendMessage({ type: "get-profile" }),
-    platform.sendMessage({ type: "list-documents" }),
-    platform.getSetting(SUMMARY_OPEN_KEY, true),
-    platform.getSetting(OFFER_DISMISSED_KEY, false),
+    // A worker stopped mid-reply rejects: boot still paints (with defaults) and follows the vault after.
+    platform.sendMessage({ type: "get-settings" }).catch(() => undefined),
+    platform.sendMessage({ type: "vault-status" }).catch(() => undefined),
+    platform.sendMessage({ type: "get-profile" }).catch(() => undefined),
+    platform.sendMessage({ type: "list-documents" }).catch(() => undefined),
+    platform.getSetting(SUMMARY_OPEN_KEY, true).catch(() => true),
+    platform.getSetting(OFFER_DISMISSED_KEY, false).catch(() => false),
   ])) as [
     GetSettingsResponse | undefined,
     VaultResponse | undefined,

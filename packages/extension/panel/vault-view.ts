@@ -222,6 +222,22 @@ export function answerApplies(sent: number, current: number, state: VaultState):
   return sent === current && state !== "locked";
 }
 
+/** Profile writes the panel has sent in all (`sent`) and still awaits (`pending`). */
+export interface ProfileWrites {
+  sent: number;
+  pending: number;
+}
+
+/**
+ * Whether a reload's profile may be painted: no profile write was pending
+ * when the reload was sent, none was sent since, and none is pending now.
+ * Otherwise the reload's read may predate a write, and the write's own
+ * answer paints the profile instead.
+ */
+export function reloadOwnsProfile(atSend: ProfileWrites, now: ProfileWrites): boolean {
+  return atSend.pending === 0 && now.sent === atSend.sent && now.pending === 0;
+}
+
 export interface AutoLockChoice {
   value: number;
   label: string;

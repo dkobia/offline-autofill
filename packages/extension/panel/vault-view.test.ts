@@ -5,6 +5,7 @@ import {
   LOCK_CHECK_MARGIN_MS,
   autoLockChoices,
   answerApplies,
+  reloadOwnsProfile,
   vaultChangeMatters,
   vaultEffects,
   fieldAtFault,
@@ -119,6 +120,16 @@ describe("vault view", () => {
     expect(answerApplies(4, 4, "off")).toBe(true);
     expect(answerApplies(4, 5, "unlocked")).toBe(false);
     expect(answerApplies(4, 4, "locked")).toBe(false);
+  });
+
+  it("paints a reloaded profile only if no profile write was pending at send, sent since, or pending now", () => {
+    const idle = { sent: 3, pending: 0 };
+    expect(reloadOwnsProfile(idle, idle)).toBe(true);
+    // A save in flight when the reload was sent: the reload may have read before it landed.
+    expect(reloadOwnsProfile({ sent: 3, pending: 1 }, { sent: 3, pending: 0 })).toBe(false);
+    // A save sent after the reload, answered or not.
+    expect(reloadOwnsProfile(idle, { sent: 4, pending: 0 })).toBe(false);
+    expect(reloadOwnsProfile(idle, { sent: 4, pending: 1 })).toBe(false);
   });
 
   it("puts a refused passphrase beside the field at fault, and anything else on the status line", () => {
