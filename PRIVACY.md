@@ -35,7 +35,10 @@ When you turn it on in the extension's settings, your profile, saved answers, do
 The key that encrypts them is itself protected by your passphrase, through PBKDF2-SHA256 with 600,000 iterations.
 The passphrase is never stored.
 While the extension is unlocked, the key is kept in the browser's memory-only session storage and is never written to disk.
-It is removed when you lock the extension, when the extension has gone unused for the time you chose (15 minutes by default), and when the browser closes.
+It is removed when you lock the extension and when the browser closes.
+It is also removed once the extension has gone unused for the time you chose (15 minutes by default), at the first moment the extension checks: an open extension panel checks on time, and locks when the time is up.
+With the panel closed, the key stays in the browser's session memory, never on disk, past that time, until the extension is next used, which locks it first, or until the browser closes.
+If a change to turn encryption on or off is interrupted, some records may stay in their old form until it finishes, the next time the extension is used.
 Without the passphrase the encrypted data cannot be read, by you or by anyone else.
 There is no recovery: if you forget the passphrase, the only way back is to erase the profile, documents, and remembered fields and start again.
 These stay unencrypted: the settings, the record that holds the protected key, the identifiers of documents being cleaned up after a failed change, and the panel's own display preferences.

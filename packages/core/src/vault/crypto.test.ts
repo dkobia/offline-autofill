@@ -31,7 +31,8 @@ describe("vault crypto", () => {
     expect(record.kdf).toMatchObject({ name: "PBKDF2", hash: "SHA-256", iterations: FAST });
     const sealed = await sealRecord(dataKey, "profile", profile);
     expect(isEnvelope(sealed)).toBe(true);
-    expect(JSON.stringify(sealed)).not.toContain("Ada");
+    // Quoted, as plain JSON holds it: the base64 ciphertext now and then holds the bare word.
+    expect(JSON.stringify(sealed)).not.toContain('"Ada"');
     expect(JSON.stringify(sealed)).not.toContain("example.com");
     expect(await openRecord(dataKey, "profile", sealed)).toEqual(profile);
 
@@ -122,6 +123,12 @@ describe("vault crypto", () => {
     expect(isVaultRecord({ ...record, kdf: { ...record.kdf, name: "scrypt" } })).toBe(false);
     expect(isVaultRecord({ ...record, wrapped: undefined })).toBe(false);
     expect(isVaultRecord(null)).toBe(false);
+    // Damaged base64, or the wrong number of bytes, is a damaged record, not a decoding error later.
+    expect(isVaultRecord({ ...record, kdf: { ...record.kdf, salt: "not base64!" } })).toBe(false);
+    expect(isVaultRecord({ ...record, kdf: { ...record.kdf, salt: record.kdf.salt.slice(4) } })).toBe(false);
+    expect(isVaultRecord({ ...record, wrapped: { ...record.wrapped, iv: `${record.wrapped.iv.slice(1)}%` } })).toBe(false);
+    expect(isVaultRecord({ ...record, wrapped: { ...record.wrapped, data: "" } })).toBe(false);
+    expect(isVaultRecord({ ...record, wrapped: { ...record.wrapped, data: `${record.wrapped.data}AAAA` } })).toBe(false);
     await expect(openVault({ ...record, version: 2 } as never, "correct horse")).rejects.toBeInstanceOf(TypeError);
   });
 });

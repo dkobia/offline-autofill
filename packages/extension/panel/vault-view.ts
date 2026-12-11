@@ -4,7 +4,7 @@
 // each decision and message is unit tested; main.ts renders and wires.
 
 import { MIN_PASSPHRASE_LENGTH, passphraseAcceptable } from "@offline-autofill/core";
-import type { LockedResponse, VaultErrorCode, VaultResponse, VaultState } from "@offline-autofill/shared";
+import type { LockedResponse, VaultErrorCode, VaultMigration, VaultResponse, VaultState, VaultStatus } from "@offline-autofill/shared";
 
 /** The panel's views, by section id. */
 export type ViewId = "fill-view" | "profile-view" | "documents-view" | "settings-view" | "unlock-view";
@@ -31,7 +31,7 @@ export const UNLOCK_INTRO = "Your profile and documents are encrypted. Enter you
 export const RESET_WARNING = "Erasing removes your profile, saved answers, documents, and remembered sites for good. Settings stay. Your passphrase is not needed, and nothing can be recovered.";
 export const OFFER_TEXT = "Protect your profile and documents with a passphrase, so they can’t be read from this computer’s disk.";
 export const DISABLE_HINT = "Your profile and documents are decrypted and stored without a passphrase again.";
-export const AUTO_LOCK_HINT = "After this long without filling or editing, the passphrase is needed again. Closing the browser always locks.";
+export const AUTO_LOCK_HINT = "After this long without using the extension, the passphrase is needed again. Closing the browser always locks.";
 export const ENTER_PASSPHRASE = "Enter your passphrase.";
 /** Shown in the Profile view after unlocking, when a save met the lock: the editor kept the changes. */
 export const SAVE_AFTER_UNLOCK = "Encryption locked before your profile was saved. Your changes are still here: save again.";
@@ -66,16 +66,24 @@ export interface EncryptionView {
   lockNow: boolean;
 }
 
-export function encryptionView(state: VaultState, autoLockMinutes: number): EncryptionView {
+export function encryptionView({ state, autoLockMinutes, unfinished }: Pick<VaultStatus, "state" | "autoLockMinutes" | "unfinished">): EncryptionView {
   switch (state) {
     case "off":
       return { status: "Off. Your profile and documents are stored without a passphrase.", turnOn: true, manage: false, lockNow: false };
     case "locked":
-      return { status: "On and locked. Open Fill, Profile, or Documents to unlock.", turnOn: false, manage: true, lockNow: false };
+      return {
+        status: unfinished
+          ? "On and locked. The last change didn’t finish; it continues after you unlock."
+          : "On and locked. Open Fill, Profile, or Documents to unlock.",
+        turnOn: false,
+        manage: true,
+        lockNow: false,
+      };
     case "unlocked":
       return {
-        status:
-          autoLockMinutes > 0
+        status: unfinished
+          ? UNFINISHED_TEXT[unfinished]
+          : autoLockMinutes > 0
             ? `On and unlocked. Locks after ${durationText(autoLockMinutes)} without use.`
             : "On and unlocked. Locks when you lock it or close the browser.",
         turnOn: false,
@@ -83,6 +91,37 @@ export function encryptionView(state: VaultState, autoLockMinutes: number): Encr
         lockNow: true,
       };
   }
+}
+
+/** A turn-on or turn-off that stopped partway: said plainly, with what happens next. */
+const UNFINISHED_TEXT: Record<VaultMigration, string> = {
+  seal: "On, but not finished: some of your data isn’t encrypted yet. That continues the next time the extension is used.",
+  open: "Turning encryption off didn’t finish. It continues the next time the extension is used.",
+};
+
+/** Asked a little after the lock is due, so the background's own check has certainly passed it. */
+export const LOCK_CHECK_MARGIN_MS = 500;
+/** The longest a browser timer waits (about 24.8 days); the setting's own maximum is far below it. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * How long until an open panel should ask whether the vault has locked, or
+ * null when nothing can lock it on time (off, locked, or no auto-lock).
+ * The background locks lazily, at the next use after the idle time; asking
+ * for the status is that use's check without being a use, so the panel
+ * learns of the lock and forgets what it shows. A use since only moves the
+ * lock later: the answer then says when, and the panel asks again.
+ */
+export function lockCheckDelay(status: Pick<VaultStatus, "state" | "locksAt">, now: number): number | null {
+  if (status.state !== "unlocked" || status.locksAt === null) {
+    return null;
+  }
+  return Math.min(Math.max(status.locksAt - now, 0) + LOCK_CHECK_MARGIN_MS, MAX_TIMER_MS);
+}
+
+/** Erasing takes the profile editor's unsaved changes with it: saving them would write the erased data back, in the clear. */
+export function discardsUnsavedProfile(action: VaultAction): boolean {
+  return action === "reset";
 }
 
 export interface AutoLockChoice {
@@ -109,15 +148,25 @@ export function durationText(minutes: number): string {
   return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
-const ERROR_TEXT: Record<Exclude<VaultErrorCode, "storage">, string> = {
+const ERROR_TEXT: Record<Exclude<VaultErrorCode, "storage" | "unfinished">, string> = {
   "wrong-passphrase": "That passphrase is not right. Check it and try again.",
   "weak-passphrase": `Use at least ${MIN_PASSPHRASE_LENGTH} characters.`,
   "wrong-state": "Encryption changed in another window. Look at its state above and try again.",
+  damaged: "The stored encryption record is damaged, so your data can’t be unlocked. Erasing is the only way back: use “Forgot your passphrase?”.",
 };
 
 /** Why a vault request failed, in words that say what to do next; a storage failure carries its own. */
 export function vaultErrorText(response: Extract<VaultResponse, { ok: false }>): string {
-  return response.error === "storage" ? response.message : ERROR_TEXT[response.error];
+  switch (response.error) {
+    case "storage":
+      return response.message;
+    case "unfinished":
+      return response.unfinished
+        ? `Couldn’t finish. ${UNFINISHED_TEXT[response.unfinished]}`
+        : "Couldn’t finish. It continues the next time the extension is used.";
+    default:
+      return ERROR_TEXT[response.error];
+  }
 }
 
 const WORKING_TEXT: Record<VaultAction, string> = {

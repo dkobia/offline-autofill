@@ -103,6 +103,7 @@ import type {
   SiteMappingsResponse,
   UnmappedField,
   VaultResponse,
+  VaultStatus,
 } from "@offline-autofill/shared";
 import type { Platform } from "../platform/types";
 import { defaultSettings, modelSelected, normalizeSettings } from "../lib/settings";
@@ -183,19 +184,37 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   let documentWrites: Promise<unknown> = Promise.resolve();
   let siteWrites: Promise<unknown> = Promise.resolve();
   let profileWrites: Promise<unknown> = Promise.resolve();
+  let settingsWrites: Promise<unknown> = Promise.resolve();
 
   /**
    * A request that reads or writes protected data: answered `{ locked: true }`
    * when the vault is locked, checked before anything else so the answer is
    * the same whatever else is wrong, and again wherever a lock lands mid-way.
+   * A turn-on or turn-off that stopped partway is finished first.
    */
   function guarded<T>(run: () => Promise<T>): Promise<T | LockedResponse> {
-    return vault.ensureOpen().then(run).catch((error: unknown) => {
-      if (error instanceof VaultLocked) {
-        return { locked: true } as const;
-      }
-      throw error;
-    });
+    return settle()
+      .then(() => vault.ensureOpen())
+      .then(run)
+      .catch((error: unknown) => {
+        if (error instanceof VaultLocked) {
+          return { locked: true } as const;
+        }
+        throw error;
+      });
+  }
+
+  /**
+   * Finishes a migration that stopped partway, under every lock, when one
+   * is pending (one read otherwise). Reads accept plain and sealed records
+   * alike, so a failure here leaves the request to run as it is; it is
+   * tried again at the next use.
+   */
+  async function settle(): Promise<void> {
+    if ((await vault.unfinished()) === null) {
+      return;
+    }
+    await withAllLocks(() => vault.resume()).catch(logUnfinished);
   }
 
   platform.onMessage((message) => {
@@ -203,10 +222,14 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     switch (request?.type) {
       case "get-settings":
         return loadSettings().then((settings): GetSettingsResponse => ({ settings }));
-      case "save-settings": {
-        const settings = normalizeSettings(request.settings, defaults);
-        return platform.setSetting(SETTINGS_KEY, settings).then((): GetSettingsResponse => ({ settings }));
-      }
+      case "save-settings":
+        return withSettingsLock(async (): Promise<GetSettingsResponse> => {
+          // The auto-lock changes only through set-auto-lock, so a panel holding an old copy cannot undo it.
+          const { autoLockMinutes } = await loadSettings();
+          const settings = { ...normalizeSettings(request.settings, defaults), autoLockMinutes };
+          await platform.setSetting(SETTINGS_KEY, settings);
+          return { settings };
+        });
       case "probe-engine":
         return probeEngine(normalizeSettings(request.settings, defaults));
       case "get-profile":
@@ -256,15 +279,22 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         );
       }
       case "vault-status":
-        return answerVault(async () => undefined);
+        return answerVault(settle);
+      case "set-auto-lock":
+        return answerVault(() =>
+          withSettingsLock(async () => {
+            const settings = await loadSettings();
+            await platform.setSetting(SETTINGS_KEY, normalizeSettings({ ...settings, autoLockMinutes: request.minutes }, defaults));
+          }),
+        );
       case "vault-enable":
         return answerVault(() => withAllLocks(() => vault.enable(text(request.passphrase))));
       case "vault-unlock":
         return answerVault(() =>
           withAllLocks(async () => {
             await vault.unlock(text(request.passphrase));
-            // A migration cut short is finished now that the key is at hand; failing that, at the next unlock.
-            await vault.resume().catch(() => undefined);
+            // A migration cut short is finished now that the key is at hand; failing that, at the next use.
+            await vault.resume().catch(logUnfinished);
           }),
         );
       case "vault-lock":
@@ -289,20 +319,40 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   // A migration a restart cut short is finished as soon as the key is at
   // hand; started here, not awaited, so the listener above stays registered
   // synchronously at load.
-  void withAllLocks(() => vault.resume()).catch(() => undefined);
+  void withAllLocks(() => vault.resume()).catch(logUnfinished);
 
-  /** Runs a vault request and answers with the state after it, and why it failed when it did. Never a passphrase. */
+  /** Runs a vault request and answers with the status after it, and why it failed when it did. Never a passphrase. */
   async function answerVault(run: () => Promise<void>): Promise<VaultResponse> {
     try {
       await run();
     } catch (error) {
-      const state = await vault.state().catch(() => "locked" as const);
+      const status = await vaultStatus().catch((): VaultStatus => ({ state: "locked", locksAt: null, autoLockMinutes: 0, unfinished: null }));
       if (error instanceof VaultRefused) {
-        return { ok: false, error: error.code, message: error.message, state };
+        if (error.code === "unfinished") {
+          logUnfinished(error.cause);
+        }
+        return { ok: false, error: error.code, message: error.message, ...status };
       }
-      return { ok: false, error: "storage", message: `Couldn’t change the stored data: ${errorText(error)}`, state };
+      return { ok: false, error: "storage", message: `Couldn’t change the stored data: ${errorText(error)}`, ...status };
     }
-    return { ok: true, state: await vault.state() };
+    return { ok: true, ...(await vaultStatus()) };
+  }
+
+  async function vaultStatus(): Promise<VaultStatus> {
+    const [report, settings] = await Promise.all([vault.status(), loadSettings()]);
+    return { ...report, autoLockMinutes: settings.autoLockMinutes };
+  }
+
+  /** A migration that could not finish: it is tried again at the next use; this only makes the cause visible. */
+  function logUnfinished(error: unknown): void {
+    console.error("Offline Autofill: couldn’t finish the encryption change; it continues at the next use.", error);
+  }
+
+  /** Settings writes run one after another: save-settings and set-auto-lock each read, change, and write. */
+  function withSettingsLock<T>(run: () => Promise<T>): Promise<T> {
+    const next = settingsWrites.then(run, run);
+    settingsWrites = next.catch(() => undefined);
+    return next;
   }
 
   async function loadSettings(): Promise<Settings> {
@@ -1108,8 +1158,13 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       failed.push(...applied.outcome.failed.map((failure) => ({ ...failure, ref: qualifyRef(frameId, failure.ref) })));
     }
     // What the page now holds is the answer: learning is for the next visit,
-    // and a lock or a storage failure on the way costs only that.
-    await learnFromFill(tabId, requests, filled).catch(() => undefined);
+    // and a lock or a storage failure on the way costs only that. A lock is
+    // expected (the auto-lock can land mid-fill); anything else is a bug to see.
+    await learnFromFill(tabId, requests, filled).catch((error: unknown) => {
+      if (!(error instanceof VaultLocked)) {
+        console.error("Offline Autofill: couldn’t remember the fields this fill used.", error);
+      }
+    });
     return { outcome: { filled, failed } };
   }
 }

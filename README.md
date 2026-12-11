@@ -87,8 +87,9 @@ Off by default. Turn it on under **Settings** with a passphrase of at least 8 ch
   your passphrase (PBKDF2-SHA256, 600,000 iterations).
 - Not encrypted: settings (the model, its address, and a local server's API key, which only opens a server on this
   machine) and the panel's own preferences.
-- Once unlocked, the key stays in the browser's memory until you lock it, it locks after a period without use (15
-  minutes by default), or you close the browser.
+- Once unlocked, the key stays in the browser's memory (never on disk) until you lock it or close the browser. It
+  also locks after a period without use (15 minutes by default): on time while the panel is open, otherwise the next
+  time you use the extension.
 - There is no recovery. If you forget the passphrase, the only way back is to erase the profile and documents and
   start again.
 - Data stored before you turned encryption on may stay in the browser's storage files on disk until the browser

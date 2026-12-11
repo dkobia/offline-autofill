@@ -25,8 +25,10 @@ import type {
   SiteMappingsResponse,
   SiteSummary,
   UnmappedField,
+  VaultMigration,
   VaultResponse,
   VaultState,
+  VaultStatus,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
 import { ENGINE_LABELS, acceptsApiKey, endpointAfterSwitch, availableEngines, defaultSettings, isLocalEndpoint, isServerEngine, normalizeSettings } from "../lib/settings";
@@ -96,8 +98,10 @@ import {
   SITES_LOCKED,
   UNLOCK_INTRO,
   autoLockChoices,
+  discardsUnsavedProfile,
   encryptionView,
   isLocked,
+  lockCheckDelay,
   offerEncryption,
   passphraseProblem,
   resetConfirmed,
@@ -200,6 +204,13 @@ let writtenValues = new Map<string, string>();
 let state: PanelState = INITIAL_STATE;
 /** Whether the stored profile and documents are encrypted, and whether they are open. */
 let vaultState: VaultState = "off";
+/** When the vault locks unused, as the last status said (null: it cannot lock on time), and a migration left unfinished. */
+let vaultLocksAt: number | null = null;
+let vaultUnfinished: VaultMigration | null = null;
+/** The timer that asks whether the vault has locked, so an open panel forgets what it shows on time. */
+let lockCheck: ReturnType<typeof setTimeout> | undefined;
+/** Vault answers applied so far: a status check that another answer overtook is dropped, not applied over it. */
+let vaultAnswers = 0;
 /** The view the user chose; while locked, Fill, Profile, and Documents show the unlock view in its place (vault-view.ts). */
 let requestedView: ViewId = "fill-view";
 /** Whether the user said "Not now" to the Profile view's offer of encryption. */
@@ -1863,10 +1874,53 @@ async function applyVaultState(next: VaultState): Promise<void> {
   renderEncryption();
   renderOffer();
   paintView();
+  armLockCheck();
   if (requestedView === "settings-view" && before !== next) {
     void loadSites();
   }
 }
+
+/** A vault answer: what it says about the lock and any unfinished change, then its state applied. */
+async function applyVaultStatus(status: VaultStatus): Promise<void> {
+  vaultAnswers++;
+  vaultLocksAt = status.locksAt;
+  vaultUnfinished = status.unfinished;
+  settings = { ...settings, autoLockMinutes: status.autoLockMinutes };
+  await applyVaultState(status.state);
+}
+
+/**
+ * The background locks lazily, at the next use after the idle time; the
+ * panel asks just after the lock is due, so it forgets what it shows on
+ * time even when nothing else is used (vault-view.ts decides when).
+ */
+function armLockCheck(): void {
+  clearTimeout(lockCheck);
+  const delay = lockCheckDelay({ state: vaultState, locksAt: vaultLocksAt }, Date.now());
+  lockCheck = delay === null ? undefined : setTimeout(() => void checkVault(), delay);
+}
+
+/** Asks for the vault's status, which locks it first when it is due, and applies the answer. */
+async function checkVault(): Promise<void> {
+  const seen = vaultAnswers;
+  let response: VaultResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "vault-status" })) as VaultResponse | undefined;
+  } catch {
+    response = undefined;
+  }
+  if (!response || vaultAnswers !== seen) {
+    return;
+  }
+  await applyVaultStatus(response);
+}
+
+// A hidden panel's timers may be throttled past the lock: check again when it shows.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    void checkVault();
+  }
+});
 
 function forgetProtected(): void {
   clearPageHighlight();
@@ -1913,7 +1967,7 @@ async function reloadProtected(): Promise<void> {
 }
 
 function renderEncryption(): void {
-  const view = encryptionView(vaultState, settings.autoLockMinutes);
+  const view = encryptionView({ state: vaultState, autoLockMinutes: settings.autoLockMinutes, unfinished: vaultUnfinished });
   el.encryptionState.textContent = view.status;
   el.enableForm.hidden = !view.turnOn;
   el.encryptionManage.hidden = !view.manage;
@@ -1969,13 +2023,24 @@ async function runVault(action: VaultAction, message: object, target: HTMLElemen
     showStatus(target, NO_BACKGROUND, "error");
     return undefined;
   }
-  await applyVaultState(response.state);
+  if (response.ok && discardsUnsavedProfile(action)) {
+    discardProfileEdits();
+  }
+  await applyVaultStatus(response);
   if (!response.ok) {
     showStatus(target, vaultErrorText(response), "error");
     return response;
   }
   showStatus(target, vaultDoneText(action), "ok");
   return response;
+}
+
+/** The editor back to an empty, saved profile, unsaved changes and any "save again" note dropped. */
+function discardProfileEdits(): void {
+  profile = normalizeProfile(undefined);
+  state = profileClean(state);
+  renderProfile();
+  el.profileStatus.hidden = true;
 }
 
 /** A field that must not be empty: says so and takes focus. */
@@ -2089,13 +2154,17 @@ async function disable(): Promise<void> {
   }
 }
 
-/** Saved on its own, from the stored settings, so unsaved edits to the model settings above are neither saved nor lost. */
+/**
+ * Saved on its own request, so unsaved edits to the model settings above
+ * are neither saved nor lost, and save-settings never carries it: a panel
+ * holding an old copy cannot undo a change made in another window.
+ */
 el.autoLockSelect.addEventListener("change", () => void saveAutoLock(Number(el.autoLockSelect.value)));
 
 async function saveAutoLock(minutes: number): Promise<void> {
-  let response: GetSettingsResponse | undefined;
+  let response: VaultResponse | undefined;
   try {
-    response = (await platform.sendMessage({ type: "save-settings", settings: { ...settings, autoLockMinutes: minutes } })) as GetSettingsResponse | undefined;
+    response = (await platform.sendMessage({ type: "set-auto-lock", minutes })) as VaultResponse | undefined;
   } catch {
     response = undefined;
   }
@@ -2104,8 +2173,11 @@ async function saveAutoLock(minutes: number): Promise<void> {
     showStatus(el.encryptionStatus, NO_BACKGROUND, "error");
     return;
   }
-  settings = { ...settings, autoLockMinutes: response.settings.autoLockMinutes };
-  renderEncryption();
+  await applyVaultStatus(response);
+  if (!response.ok) {
+    showStatus(el.encryptionStatus, vaultErrorText(response), "error");
+    return;
+  }
   showStatus(el.encryptionStatus, "Saved.", "ok");
 }
 
@@ -2223,6 +2295,8 @@ async function boot(): Promise<void> {
   // A protected answer that says locked outranks a status read a moment before the auto-lock struck.
   const locked = isLocked(profileResponse) || isLocked(documentsResponse);
   vaultState = locked ? "locked" : (vaultResponse?.state ?? "off");
+  vaultLocksAt = vaultResponse?.locksAt ?? null;
+  vaultUnfinished = vaultResponse?.unfinished ?? null;
   profile = normalizeProfile(isLocked(profileResponse) ? undefined : profileResponse?.profile);
   state = profileClean(state);
   documents = normalizeDocuments(isLocked(documentsResponse) ? undefined : documentsResponse?.documents);
@@ -2234,6 +2308,7 @@ async function boot(): Promise<void> {
   renderEncryption();
   renderOffer();
   paintView();
+  armLockCheck();
   await probe();
 }
 

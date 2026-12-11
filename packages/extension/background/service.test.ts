@@ -9,6 +9,7 @@ import {
   applyAssignments,
   buildSummaryPrompt,
   isEnvelope,
+  isVaultRecord,
   collectFields,
   collectFormContext,
   collectUploads,
@@ -1518,7 +1519,10 @@ describe("encryption at rest", () => {
     for (const [key, value] of h.storage) {
       if (!clear.has(key)) expect(isEnvelope(value), key).toBe(true);
     }
-    const raw = JSON.stringify([...h.storage]);
+    // The vault record is base64 of fixed sizes, with no room for anything else.
+    expect(isVaultRecord(h.storage.get(VAULT_KEY))).toBe(true);
+    // Ciphertext is left out of the search: random base64 holds a short word like "Ada" now and then.
+    const raw = JSON.stringify([...h.storage].filter(([key, value]) => key !== VAULT_KEY && !isEnvelope(value)));
     for (const secret of [...SECRETS, PASSPHRASE]) {
       expect(raw).not.toContain(secret);
     }
@@ -1531,8 +1535,8 @@ describe("encryption at rest", () => {
 
   it("turns on by sealing the profile, the documents, and the remembered sites, and keeps working unlocked", async () => {
     const { h } = await stocked();
-    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off" });
-    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expect(await vault(h, { type: "vault-status" })).toMatchObject({ ok: true, state: "off" });
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "unlocked" });
     expectSealed(h);
     expect(h.storage.has(VAULT_KEY)).toBe(true);
     expect(h.session.has(VAULT_SESSION_KEY)).toBe(true);
@@ -1554,7 +1558,7 @@ describe("encryption at rest", () => {
     await h.send({ type: "add-document", document: { ...cv, fileName: "letter.pdf", kind: "cover-letter" } });
     expectSealed(h);
     expect(JSON.stringify([...h.storage])).not.toContain("letter.pdf");
-    expect(JSON.stringify([...h.storage])).not.toContain("7946");
+    expect(JSON.stringify([...h.storage])).not.toContain("20 7946");
 
     expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "wrong-state", state: "unlocked" });
   });
@@ -1570,7 +1574,7 @@ describe("encryption at rest", () => {
   it("answers every protected request with the one locked answer while locked, and touches neither the page nor storage", async () => {
     const { h, scan, documentId } = await stocked();
     await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
-    expect(await vault(h, { type: "vault-lock" })).toEqual({ ok: true, state: "locked" });
+    expect(await vault(h, { type: "vault-lock" })).toMatchObject({ ok: true, state: "locked" });
     expect(h.session.has(VAULT_SESSION_KEY)).toBe(false);
     const before = new Map(h.storage);
     const ref = scan.plan.assignments[0]!.ref;
@@ -1600,7 +1604,7 @@ describe("encryption at rest", () => {
     // What needs no protected data still answers.
     expect(await h.send({ type: "get-settings" })).toMatchObject({ settings: { useModel: false } });
     expect(await h.send({ type: "describe-page" })).toMatchObject({ ok: true });
-    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "locked" });
+    expect(await vault(h, { type: "vault-status" })).toMatchObject({ ok: true, state: "locked" });
   });
 
   it("unlocks with the right passphrase only, and serves the stored data again", async () => {
@@ -1612,10 +1616,13 @@ describe("encryption at rest", () => {
       error: "wrong-passphrase",
       message: "That passphrase is not right.",
       state: "locked",
+      locksAt: null,
+      autoLockMinutes: 15,
+      unfinished: null,
     });
     expect(await vault(h, { type: "vault-unlock", passphrase: 42 })).toMatchObject({ ok: false, error: "wrong-passphrase" });
     expect(await h.send({ type: "get-profile" })).toEqual({ locked: true });
-    expect(await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expect(await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "unlocked" });
     expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada", lastName: "Lovelace" });
     expect(((await h.send({ type: "list-documents" })) as ListDocumentsResponse).documents).toEqual([expect.objectContaining({ fileName: "cv.pdf", description: "Tailored" })]);
     expect(((await h.send({ type: "list-site-mappings" })) as SiteMappingsResponse).sites).toEqual([expect.objectContaining({ host: "jobs.example.com" })]);
@@ -1627,7 +1634,7 @@ describe("encryption at rest", () => {
     const restarted = harness("job-application.html", undefined, { storage: h.storage, session: h.session });
     expect(((await restarted.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
     const reopened = harness("job-application.html", undefined, { storage: h.storage });
-    expect(await vault(reopened, { type: "vault-status" })).toEqual({ ok: true, state: "locked" });
+    expect(await vault(reopened, { type: "vault-status" })).toMatchObject({ ok: true, state: "locked" });
     expect(await reopened.send({ type: "get-profile" })).toEqual({ locked: true });
   });
 
@@ -1641,10 +1648,10 @@ describe("encryption at rest", () => {
     h.clock.now += 15 * MINUTE;
     expect(await h.send({ type: "scan-page" })).toEqual({ locked: true });
     expect(h.session.has(VAULT_SESSION_KEY)).toBe(false);
-    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "locked" });
+    expect(await vault(h, { type: "vault-status" })).toMatchObject({ ok: true, state: "locked" });
 
     // The setting stays readable while locked, and applies at the next use.
-    await h.send({ type: "save-settings", settings: { ...settings, useModel: false, autoLockMinutes: 0 } });
+    expect(await vault(h, { type: "set-auto-lock", minutes: 0 })).toMatchObject({ ok: true, state: "locked", autoLockMinutes: 0 });
     await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE });
     h.clock.now += 1_000 * MINUTE;
     expect(await h.send({ type: "get-profile" })).toHaveProperty("profile");
@@ -1675,7 +1682,7 @@ describe("encryption at rest", () => {
     await vault(h, { type: "vault-lock" });
     expect(await vault(h, { type: "vault-disable", passphrase: "wrong horse" })).toMatchObject({ ok: false, error: "wrong-passphrase", state: "locked" });
     expectSealed(h);
-    expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "off" });
+    expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "off" });
     expect(h.storage).toEqual(original);
     expect(h.session.size).toBe(0);
     expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
@@ -1687,12 +1694,12 @@ describe("encryption at rest", () => {
     const sealedProfile = h.storage.get(PROFILE_KEY);
     expect(await vault(h, { type: "vault-change", current: "wrong horse", next: "battery staple" })).toMatchObject({ ok: false, error: "wrong-passphrase" });
     expect(await vault(h, { type: "vault-change", current: PASSPHRASE, next: "short" })).toMatchObject({ ok: false, error: "weak-passphrase" });
-    expect(await vault(h, { type: "vault-change", current: PASSPHRASE, next: "battery staple" })).toEqual({ ok: true, state: "unlocked" });
+    expect(await vault(h, { type: "vault-change", current: PASSPHRASE, next: "battery staple" })).toMatchObject({ ok: true, state: "unlocked" });
     expect(h.storage.get(PROFILE_KEY)).toBe(sealedProfile);
     expect(JSON.stringify([...h.storage])).not.toContain("battery staple");
     await vault(h, { type: "vault-lock" });
     expect(await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "wrong-passphrase" });
-    expect(await vault(h, { type: "vault-unlock", passphrase: "battery staple" })).toEqual({ ok: true, state: "unlocked" });
+    expect(await vault(h, { type: "vault-unlock", passphrase: "battery staple" })).toMatchObject({ ok: true, state: "unlocked" });
     expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Ada" });
   });
 
@@ -1700,7 +1707,7 @@ describe("encryption at rest", () => {
     const { h } = await stocked();
     await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
     await vault(h, { type: "vault-lock" });
-    expect(await vault(h, { type: "vault-reset" })).toEqual({ ok: true, state: "off" });
+    expect(await vault(h, { type: "vault-reset" })).toMatchObject({ ok: true, state: "off" });
     expect([...h.storage.keys()]).toEqual([SETTINGS_KEY]);
     expect(h.session.size).toBe(0);
     expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile).toMatchObject({ identity: {}, contact: {} });
@@ -1722,12 +1729,62 @@ describe("encryption at rest", () => {
     return { answer: () => answer ?? Promise.reject(new Error(`no write of ${key}`)) };
   }
 
+  /**
+   * Holds a save's write of the profile while `migration` starts, and lets
+   * it go when the migration reads the profile, or after a moment when the
+   * migration is waiting its turn. Without the locks the migration reads the
+   * old profile, the save lands, and the migration writes the old one back.
+   */
+  function migrateDuringSave(h: Harness, held: (value: unknown) => boolean, migration: object): { migrated: () => Promise<VaultResponse> } {
+    const write = h.platform.setSetting;
+    const read = h.platform.getSetting;
+    let release: () => void = () => undefined;
+    let migrating: Promise<VaultResponse> | undefined;
+    h.platform.setSetting = async (key, value) => {
+      if (key === PROFILE_KEY && !migrating && held(value)) {
+        const go = new Promise<void>((resolve) => (release = resolve));
+        migrating = vault(h, migration);
+        setTimeout(release, 50);
+        await go;
+      }
+      return write(key, value);
+    };
+    h.platform.getSetting = (async (key: string, fallback: unknown) => {
+      const value = await read(key, fallback);
+      if (key === PROFILE_KEY && migrating) release();
+      return value;
+    }) as Platform["getSetting"];
+    return { migrated: () => migrating ?? Promise.reject(new Error("no save was held")) };
+  }
+
+  it("starts no turn-on while a save is being written: the save lands first, and is sealed", async () => {
+    const { h } = await stocked();
+    const edited = { ...profile, identity: { firstName: "Augusta", lastName: "King" } };
+    const run = migrateDuringSave(h, (value) => !isEnvelope(value), { type: "vault-enable", passphrase: PASSPHRASE });
+    expect(await h.send({ type: "save-profile", profile: edited })).toMatchObject({ profile: { identity: { firstName: "Augusta" } } });
+    expect(await run.migrated()).toMatchObject({ ok: true, state: "unlocked" });
+    expectSealed(h);
+    expect(JSON.stringify([...h.storage])).not.toContain("Augusta");
+    expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile.identity).toMatchObject({ firstName: "Augusta" });
+  });
+
+  it("starts no turn-off while a save is being written: the save lands first, and is stored plain", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    const edited = { ...profile, identity: { firstName: "Augusta", lastName: "King" } };
+    const run = migrateDuringSave(h, isEnvelope, { type: "vault-disable", passphrase: PASSPHRASE });
+    expect(await h.send({ type: "save-profile", profile: edited })).toMatchObject({ profile: { identity: { firstName: "Augusta" } } });
+    expect(await run.migrated()).toMatchObject({ ok: true, state: "off" });
+    expect(h.storage.get(PROFILE_KEY)).toMatchObject({ identity: { firstName: "Augusta" } });
+    for (const value of h.storage.values()) expect(isEnvelope(value)).toBe(false);
+  });
+
   it("lets no save land inside a turn-on: it waits, and is sealed", async () => {
     const { h } = await stocked();
     const edited = { ...profile, identity: { firstName: "Augusta", lastName: "King" } };
     // Sent as the migration starts, before the vault record is written.
     const save = sendDuring(h, "vault-migration", { type: "save-profile", profile: edited });
-    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "unlocked" });
     expect(await save.answer()).toMatchObject({ profile: { identity: { firstName: "Augusta" } } });
     expectSealed(h);
     expect(JSON.stringify([...h.storage])).not.toContain("Augusta");
@@ -1740,7 +1797,7 @@ describe("encryption at rest", () => {
     const edited = { ...profile, identity: { firstName: "Augusta", lastName: "King" } };
     // Sent the moment the profile is written back plain, with the vault record still there.
     const save = sendDuring(h, PROFILE_KEY, { type: "save-profile", profile: edited });
-    expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "off" });
+    expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "off" });
     expect(await save.answer()).toMatchObject({ profile: { identity: { firstName: "Augusta" } } });
     expect(h.storage.get(PROFILE_KEY)).toMatchObject({ identity: { firstName: "Augusta" } });
     for (const value of h.storage.values()) expect(isEnvelope(value)).toBe(false);
@@ -1756,9 +1813,35 @@ describe("encryption at rest", () => {
       if ((message as ContentRequest).type === "apply-fill") await vault(h, { type: "vault-lock" });
       return ask(tabId, message, frameId);
     };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fill = (await h.send({ type: "fill-page", tabId: scan.tabId, requests: scan.plan.assignments.map((a) => ({ ref: a.ref, value: a.value })) })) as FillResponse;
     expect(fill.outcome.filled.length).toBe(scan.plan.assignments.length);
     expect(await h.send({ type: "get-profile" })).toEqual({ locked: true });
+    // A lock is expected mid-fill: nothing to report.
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it("answers a fill with what it wrote when remembering its fields fails for another reason, and reports that failure", async () => {
+    const { h } = await stocked();
+    const scan = (await h.send({ type: "scan-page" })) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    let broken = false;
+    const ask = h.platform.sendTabMessage;
+    h.platform.sendTabMessage = async (tabId, message, frameId) => {
+      if ((message as ContentRequest).type === "apply-fill") broken = true;
+      return ask(tabId, message, frameId);
+    };
+    const read = h.platform.getSetting;
+    h.platform.getSetting = (async (key: string, fallback: unknown) => {
+      if (broken && key === DOCUMENTS_KEY) throw new Error("storage went away");
+      return read(key, fallback);
+    }) as Platform["getSetting"];
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fill = (await h.send({ type: "fill-page", tabId: scan.tabId, requests: scan.plan.assignments.map((a) => ({ ref: a.ref, value: a.value })) })) as FillResponse;
+    expect(fill.outcome.filled.length).toBe(scan.plan.assignments.length);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("couldn’t remember"), expect.objectContaining({ message: "storage went away" }));
+    errors.mockRestore();
   });
 
   it("finishes a turn-on a restart cut short when the passphrase is next given", async () => {
@@ -1768,8 +1851,103 @@ describe("encryption at rest", () => {
     h.storage.set("vault-migration", "seal");
     h.storage.set(PROFILE_KEY, plainProfile);
     const reopened = harness("job-application.html", undefined, { storage: h.storage });
-    expect(await vault(reopened, { type: "vault-unlock", passphrase: PASSPHRASE })).toEqual({ ok: true, state: "unlocked" });
+    expect(await vault(reopened, { type: "vault-unlock", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "unlocked" });
     expectSealed(reopened);
     expect(reopened.storage.has("vault-migration")).toBe(false);
+  });
+
+  it("says when it will lock: each use moves that later, asking does not, and nothing while it cannot lock on time", async () => {
+    const { h } = await stocked();
+    const start = h.clock.now;
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off", locksAt: null, autoLockMinutes: 15, unfinished: null });
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "unlocked", locksAt: start + 15 * MINUTE });
+    h.clock.now += 5 * MINUTE;
+    await h.send({ type: "get-profile" });
+    expect(await vault(h, { type: "vault-status" })).toMatchObject({ state: "unlocked", locksAt: start + 20 * MINUTE });
+    // A panel asking over and over never keeps the vault open.
+    h.clock.now += 14 * MINUTE;
+    expect(await vault(h, { type: "vault-status" })).toMatchObject({ state: "unlocked", locksAt: start + 20 * MINUTE });
+    h.clock.now += 1 * MINUTE;
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "locked", locksAt: null, autoLockMinutes: 15, unfinished: null });
+    expect(h.session.has(VAULT_SESSION_KEY)).toBe(false);
+    await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE });
+    expect(await vault(h, { type: "set-auto-lock", minutes: 0 })).toMatchObject({ ok: true, state: "unlocked", locksAt: null, autoLockMinutes: 0 });
+    expect(await vault(h, { type: "set-auto-lock", minutes: 60 })).toMatchObject({ ok: true, state: "unlocked", locksAt: h.clock.now + 60 * MINUTE });
+  });
+
+  it("changes the auto-lock only through its own request, so a panel's older settings cannot undo it", async () => {
+    const h = harness("job-application.html");
+    expect(await vault(h, { type: "set-auto-lock", minutes: 60 })).toMatchObject({ ok: true, state: "off", autoLockMinutes: 60 });
+    // Another window saves the model settings it loaded before, still saying 15.
+    expect(await h.send({ type: "save-settings", settings: { ...settings, useModel: false, autoLockMinutes: 15 } })).toMatchObject({
+      settings: { useModel: false, autoLockMinutes: 60 },
+    });
+    expect(await h.send({ type: "get-settings" })).toMatchObject({ settings: { useModel: false, autoLockMinutes: 60 } });
+    expect(await vault(h, { type: "set-auto-lock", minutes: 99_999 })).toMatchObject({ autoLockMinutes: 1440 });
+    expect(await vault(h, { type: "set-auto-lock", minutes: "soon" })).toMatchObject({ autoLockMinutes: 15 });
+  });
+
+  /** Fails the next `times` writes of `key` that `when` accepts, as a full or failing disk would. */
+  function failWrites(h: Harness, key: string, times: number, when: (value: unknown) => boolean): void {
+    const write = h.platform.setSetting;
+    let left = times;
+    h.platform.setSetting = async (storageKey, value) => {
+      if (storageKey === key && left > 0 && when(value)) {
+        left--;
+        throw new Error("disk full");
+      }
+      return write(storageKey, value);
+    };
+  }
+
+  it("tries a turn-on that fails partway once more before answering", async () => {
+    const { h } = await stocked();
+    failWrites(h, DOCUMENTS_KEY, 1, isEnvelope);
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "unlocked", unfinished: null });
+    expectSealed(h);
+    expect(h.storage.has("vault-migration")).toBe(false);
+  });
+
+  it("says a turn-on that keeps failing is unfinished, and finishes it at the next protected request", async () => {
+    const { h } = await stocked();
+    failWrites(h, DOCUMENTS_KEY, 2, isEnvelope);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    expect(answer).toMatchObject({ ok: false, error: "unfinished", state: "unlocked", unfinished: "seal" });
+    expect(JSON.stringify(answer)).not.toContain(PASSPHRASE);
+    expect(errors).toHaveBeenCalled();
+    expect(h.storage.get("vault-migration")).toBe("seal");
+    expect(isEnvelope(h.storage.get(DOCUMENTS_KEY))).toBe(false);
+    // Turning on again is refused (it is on); the next use finishes it instead.
+    expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "wrong-state", unfinished: "seal" });
+    expect(((await h.send({ type: "list-documents" })) as ListDocumentsResponse).documents).toEqual([expect.objectContaining({ fileName: "cv.pdf" })]);
+    expectSealed(h);
+    expect(h.storage.has("vault-migration")).toBe(false);
+    expect(await vault(h, { type: "vault-status" })).toMatchObject({ ok: true, state: "unlocked", unfinished: null });
+    errors.mockRestore();
+  });
+
+  it("says a turn-off that keeps failing is unfinished, and finishes it at the next status check", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    failWrites(h, PROFILE_KEY, 2, (value) => !isEnvelope(value));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "unfinished", state: "unlocked", unfinished: "open" });
+    expect(h.storage.has(VAULT_KEY)).toBe(true);
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off", locksAt: null, autoLockMinutes: 15, unfinished: null });
+    for (const value of h.storage.values()) expect(isEnvelope(value)).toBe(false);
+    expect(h.storage.get(PROFILE_KEY)).toMatchObject({ identity: { firstName: "Ada" } });
+    expect(h.storage.has("vault-migration")).toBe(false);
+    errors.mockRestore();
+  });
+
+  it("says a damaged vault record is damaged, so erasing is the way out, never a decoding error", async () => {
+    const { h } = await stocked();
+    await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
+    await vault(h, { type: "vault-lock" });
+    const record = h.storage.get(VAULT_KEY) as { kdf: Record<string, unknown> };
+    h.storage.set(VAULT_KEY, { ...record, kdf: { ...record.kdf, salt: "%%%%" } });
+    expect(await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "damaged", state: "locked" });
+    expect(await vault(h, { type: "vault-reset" })).toMatchObject({ ok: true, state: "off" });
   });
 });

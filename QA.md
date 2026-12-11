@@ -49,7 +49,11 @@
     - The passphrase is never stored, logged, shown, or put in an error message; the data key lives only in `storage.session`, left at its default access level so content scripts cannot read it.
     - While locked, every protected request answers `{ locked: true }` before it asks a page, reads a value, or writes anything, and the panel shows the unlock view in place of Fill, Profile, and Documents; Settings stays reachable.
     - The auto-lock is checked on every protected read or write, and session access is serialized, so a lock cannot be undone by a read already under way.
-    - Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together; reads accept plain and sealed records alike, and a cut-short migration is finished at the next unlock, never left half done for good.
+      An open panel asks for the status at `locksAt`, so it locks and forgets what it shows on time; a status check is never a use.
+      With the panel closed the lock is lazy (the key stays in session memory past the idle time until the next use or until the browser closes), and the README and privacy policy say exactly that, never that the key is removed on time.
+    - Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together; reads accept plain and sealed records alike.
+      A migration that fails is tried once more, then answered as `unfinished` with its marker kept, and every protected request and status check finishes it first, so it is never left half done for good; the panel says it is not finished, never "on and unlocked".
+    - Erasing drops the profile editor's unsaved changes, so they cannot be saved back in the clear.
     - There is no recovery, the panel says so before the passphrase is set, and erasing needs a typed confirmation and keeps the settings.
 
 5. **Filling safety**
@@ -119,7 +123,7 @@
       `fixtures/ats-application.html` stays representative when comboboxes or heuristics change.
     - Fixtures taken from real sites are anonymized: named for the kind of form, with vendor and company names, branding, and tracking ids stripped, and a leading comment noting the pattern.
     - A protocol change extends `background/service.test.ts`, which drives the scan, plan, fill, read-answers, and save-answers round trips through a fake Platform, including subframes and dead frames.
-    - An encryption change is tested on the raw fake storage (no value, document name or byte, remembered site, or passphrase stored while on), on every protected request answering `{ locked: true }`, and with a save sent from inside a migration to prove the locks.
+    - An encryption change is tested on the raw fake storage (no value, document name or byte, remembered site, or passphrase stored while on), on every protected request answering `{ locked: true }`, and with a migration started while a save is being written to prove the locks (the test fails without them).
     - `demo/index.html` changes together with `demo-page.test.ts`, and no behavior test points at the demo page.
     - Per-browser code is exercised through the `Platform` interface; `chrome.*` and `browser.*` are never mocked inline.
 

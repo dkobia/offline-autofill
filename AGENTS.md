@@ -151,8 +151,12 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   Each record is sealed on its own (AES-GCM, a fresh 12-byte IV per write, its storage key as additional authenticated data) under a random data key; the data key is wrapped by a key PBKDF2-SHA256 derives from the passphrase (600,000 iterations, a 16-byte salt), and a wrong passphrase is told only by the unwrap failing.
   The passphrase is never stored, logged, or put in an error; it travels only in the panel's message to the background.
   The unlocked data key lives only in `storage.session` (memory, trusted contexts, cleared when the browser closes), with its last use; each protected read or write checks it against `Settings.autoLockMinutes` (default 15, 0 never) and locks first when it has passed, and session access runs one at a time so a lock is never undone by a read already under way.
+  The lock is lazy and there is no `alarms` permission: with the panel closed, the key stays in session memory past the idle time until the next use, which locks first, or until the browser closes; the docs say so and never promise more.
+  An open panel locks on time: every vault answer carries `locksAt` (from the last use, null when it cannot lock on time), and the panel asks `vault-status` just after it (and when it becomes visible again); the status check runs the expiry without counting as a use, and the panel forgets what it showed.
+  The auto-lock changes only through `set-auto-lock`; `save-settings` keeps the stored value, so a panel holding an old copy cannot undo it.
   While locked, every request that reads or writes a protected record answers `{ locked: true }` before doing anything else: nothing is planned, filled, saved, or listed.
-  Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together, so no save interleaves with them; reads accept a plain record and a sealed one alike, and a marker in the clear lets a migration a restart cut short finish the next time the key is at hand.
+  Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together, so no save interleaves with them; reads accept a plain record and a sealed one alike.
+  A marker in the clear names a migration while it runs; one that fails is tried once more, then answered `unfinished` with the marker kept, and one a restart cut short keeps it too: every protected request and status check finishes it first (`settle`), whenever the key is at hand.
   There is no recovery: a forgotten passphrase leaves only "erase", which removes every protected record and the vault and keeps the settings.
 - Manifest changes go in `manifests/base.json` unless genuinely browser-specific.
 
@@ -184,7 +188,9 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The repo is public and fixtures are not an endorsement or a claim about anyone's site.
 - `background/service.test.ts` drives the whole scan-plan-fill round trip, and the read-answers/save-answers round trip, through a fake Platform whose tab is a fixture; extend it when the protocol changes.
   The fake has session storage and a clock (`clock.now`), and the background runs with few PBKDF2 iterations; the "encryption at rest" block asserts on the raw fake storage that no value, document name, document byte, remembered site, or passphrase is stored while encryption is on.
-  A save sent from inside a migration (`sendDuring`) proves the locks hold; `background/vault.test.ts` covers the Vault alone (auto-lock, the lock-versus-read race, half-migrated stores, resuming a cut-short migration), and `core/src/vault/crypto.test.ts` the crypto.
+  A migration started while a save's write is held (`migrateDuringSave`) proves the locks hold: without them the migration writes the old record back; failing writes (`failWrites`) cover the retry and the unfinished migration finished at the next use.
+  Ciphertext is random base64 and now and then holds a short word, so a search for a secret skips sealed values or quotes the word as JSON holds it.
+  `background/vault.test.ts` covers the Vault alone (auto-lock, `status` and `locksAt`, the lock-versus-read race, half-migrated stores, resuming without counting a use), and `core/src/vault/crypto.test.ts` the crypto.
   The fake tab can have subframes (`frames`, a fixture per frame id) and frames that never answer (`deadFrames`); the "frames" block covers a form embedded in a frame, a page split across frames, and a dead frame.
   `fixtures/screening-questions.html` is the capture fixture; `answered.test-util.ts` fills it in the way a person would (live values, not attributes).
 - `demo/index.html` is the designed demo page, not a fixture: it is tested once, by `demo-page.test.ts`, which says which field the rules must map to which key, what stays for the model, and what is refused.

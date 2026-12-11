@@ -96,7 +96,8 @@ describe("vault", () => {
       expect(isEnvelope(storage.get(key)), key).toBe(true);
     }
     const raw = stored(storage);
-    for (const secret of ["Ada", "ada@example.com", "ada-cv.pdf", "Tailored", bytes, btoa("left behind"), "jobs.example.com"]) {
+    // "Ada" quoted, as plain JSON holds it: ciphertext is base64, which now and then holds the bare word.
+    for (const secret of ['"Ada"', "ada@example.com", "ada-cv.pdf", "Tailored", bytes, btoa("left behind"), "jobs.example.com"]) {
       expect(raw).not.toContain(secret);
     }
     expect(storage.get(SETTINGS_KEY)).toEqual({ engine: "ollama", autoLockMinutes: 15 });
@@ -265,5 +266,57 @@ describe("vault", () => {
     const empty = fake({ [VAULT_MIGRATION_KEY]: "seal" });
     await empty.vault.resume();
     expect(empty.storage.size).toBe(0);
+  });
+
+  it("reports when it will lock, and asking is not a use", async () => {
+    const { vault, clock, autoLock } = seeded();
+    expect(await vault.status()).toEqual({ state: "off", locksAt: null, unfinished: null });
+    const start = clock.now;
+    await vault.enable(PASSPHRASE);
+    expect(await vault.status()).toEqual({ state: "unlocked", locksAt: start + 15 * MINUTE, unfinished: null });
+    clock.now += 10 * MINUTE;
+    expect(await vault.status()).toMatchObject({ locksAt: start + 15 * MINUTE });
+    await vault.read(PROFILE_KEY);
+    expect(await vault.status()).toMatchObject({ locksAt: start + 25 * MINUTE });
+    autoLock.minutes = 0;
+    expect(await vault.status()).toMatchObject({ state: "unlocked", locksAt: null });
+    autoLock.minutes = 15;
+    clock.now += 15 * MINUTE;
+    expect(await vault.status()).toEqual({ state: "locked", locksAt: null, unfinished: null });
+  });
+
+  it("resumes a migration without counting it as a use, so a status check that resumes never keeps the vault open", async () => {
+    const { vault, storage, session, clock } = seeded();
+    await vault.enable(PASSPHRASE);
+    const used = (session.get(VAULT_SESSION_KEY) as { lastUsed: number }).lastUsed;
+    storage.set(VAULT_MIGRATION_KEY, "seal");
+    storage.set(PROFILE_KEY, profile);
+    expect(await vault.unfinished()).toBe("seal");
+    clock.now += 5 * MINUTE;
+    await vault.resume();
+    expect(isEnvelope(storage.get(PROFILE_KEY))).toBe(true);
+    expect(await vault.unfinished()).toBeNull();
+    expect((session.get(VAULT_SESSION_KEY) as { lastUsed: number }).lastUsed).toBe(used);
+  });
+
+  it("keeps the key before writing the vault record, so no reader finds the vault on and locked mid-way", async () => {
+    const { vault, storage, session } = seeded();
+    const order: string[] = [];
+    storage.set = (key: string, value: unknown) => {
+      if (key === VAULT_KEY) order.push(session.has(VAULT_SESSION_KEY) ? "record after key" : "record before key");
+      return Map.prototype.set.call(storage, key, value) as Map<string, unknown>;
+    };
+    await vault.enable(PASSPHRASE);
+    expect(order).toEqual(["record after key"]);
+  });
+
+  it("calls a damaged vault record damaged, not a wrong passphrase or a decoding error", async () => {
+    const { vault, storage } = seeded();
+    await vault.enable(PASSPHRASE);
+    await vault.lock();
+    const record = storage.get(VAULT_KEY) as { wrapped: Record<string, unknown> };
+    storage.set(VAULT_KEY, { ...record, wrapped: { ...record.wrapped, iv: "not base64" } });
+    await expect(vault.unlock(PASSPHRASE)).rejects.toMatchObject({ code: "damaged" });
+    expect(await vault.state()).toBe("locked");
   });
 });

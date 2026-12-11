@@ -149,7 +149,9 @@ export type BackgroundRequest =
   | { type: "vault-change"; current: string; next: string }
   | { type: "vault-disable"; passphrase: string }
   /** Erases the profile, documents, and remembered sites with the vault: the way out of a forgotten passphrase. Settings stay. */
-  | { type: "vault-reset" };
+  | { type: "vault-reset" }
+  /** The auto-lock, in minutes (0 never), changed on its own: save-settings keeps the stored value, so a stale panel cannot undo it. */
+  | { type: "set-auto-lock"; minutes: number };
 
 /**
  * Whether the stored profile, documents, and remembered sites are
@@ -158,12 +160,30 @@ export type BackgroundRequest =
  */
 export type VaultState = "off" | "locked" | "unlocked";
 
+/** A turn-on (`seal`) or turn-off (`open`) still rewriting the stored records. */
+export type VaultMigration = "seal" | "open";
+
 export interface VaultStatus {
   state: VaultState;
+  /**
+   * When the vault locks if nothing uses it first, in ms since the epoch:
+   * null unless unlocked with an auto-lock set. Any protected request
+   * moves it later; asking for the status does not.
+   */
+  locksAt: number | null;
+  /** The auto-lock setting, as stored now. */
+  autoLockMinutes: number;
+  /** A turn-on or turn-off that stopped partway and continues at the next use; null when none. */
+  unfinished: VaultMigration | null;
 }
 
-/** `wrong-state` is a request the vault's state does not allow (turning on what is on). */
-export type VaultErrorCode = "wrong-passphrase" | "weak-passphrase" | "wrong-state" | "storage";
+/**
+ * `wrong-state` is a request the vault's state does not allow (turning on
+ * what is on); `unfinished` is a turn-on or turn-off that stopped partway
+ * (the status says which, and it continues at the next use); `damaged` is a
+ * vault record that cannot be read, which only erasing gets past.
+ */
+export type VaultErrorCode = "wrong-passphrase" | "weak-passphrase" | "wrong-state" | "unfinished" | "damaged" | "storage";
 
 /** Every vault request's answer: the state after it, and why it failed when it did. */
 export type VaultResponse = ({ ok: true } & VaultStatus) | ({ ok: false; error: VaultErrorCode; message: string } & VaultStatus);

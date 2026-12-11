@@ -22,6 +22,9 @@ const IV_BYTES = 12;
 const MAX_ITERATIONS = 10_000_000;
 /** Binds the wrapped data key to its purpose, so a record envelope can never pass for it. */
 const WRAP_AAD = "offline-autofill:vault-key:1";
+/** A wrapped data key: 32 key bytes and the 16-byte GCM tag. */
+const WRAPPED_BYTES = 48;
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /** Stored in the clear: how to derive the key-encryption key, and the data key it wraps. Base64 fields. */
 export interface VaultRecord {
@@ -83,12 +86,21 @@ export function isVaultRecord(value: unknown): value is VaultRecord {
     Number.isInteger(kdf.iterations) &&
     (kdf.iterations as number) >= 1 &&
     (kdf.iterations as number) <= MAX_ITERATIONS &&
-    typeof kdf.salt === "string" &&
+    isBase64Of(kdf.salt, SALT_BYTES) &&
     typeof wrapped === "object" &&
     wrapped !== null &&
-    typeof wrapped.iv === "string" &&
-    typeof wrapped.data === "string"
+    isBase64Of(wrapped.iv, IV_BYTES) &&
+    isBase64Of(wrapped.data, WRAPPED_BYTES)
   );
+}
+
+/** Well-formed base64 of exactly `bytes` bytes, so a damaged record is told apart before any decoding throws. */
+function isBase64Of(value: unknown, bytes: number): boolean {
+  if (typeof value !== "string" || !BASE64.test(value)) {
+    return false;
+  }
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  return (value.length / 4) * 3 - padding === bytes;
 }
 
 /** A new vault: a random data key, wrapped under the passphrase. */

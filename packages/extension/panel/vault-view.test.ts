@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
+import type { VaultStatus } from "@offline-autofill/shared";
 import {
+  AUTO_LOCK_HINT,
+  LOCK_CHECK_MARGIN_MS,
   autoLockChoices,
+  discardsUnsavedProfile,
   durationText,
   encryptionView,
   isLocked,
+  lockCheckDelay,
   offerEncryption,
   passphraseProblem,
   resetConfirmed,
@@ -12,6 +17,11 @@ import {
   vaultWorkingText,
   visibleView,
 } from "./vault-view";
+
+/** A status as the background answers it. */
+function status(state: VaultStatus["state"], more: Partial<VaultStatus> = {}): VaultStatus {
+  return { state, locksAt: null, autoLockMinutes: 15, unfinished: null, ...more };
+}
 
 describe("vault view", () => {
   it("shows the unlock view in place of Fill, Profile, and Documents while locked, never in place of Settings", () => {
@@ -41,14 +51,45 @@ describe("vault view", () => {
   });
 
   it("offers turning on while off, and managing while on, with Lock now only while unlocked", () => {
-    expect(encryptionView("off", 15)).toMatchObject({ turnOn: true, manage: false, lockNow: false });
-    expect(encryptionView("locked", 15)).toMatchObject({ turnOn: false, manage: true, lockNow: false });
-    expect(encryptionView("unlocked", 15)).toMatchObject({ turnOn: false, manage: true, lockNow: true });
-    expect(encryptionView("off", 15).status).toBe("Off. Your profile and documents are stored without a passphrase.");
-    expect(encryptionView("locked", 15).status).toBe("On and locked. Open Fill, Profile, or Documents to unlock.");
-    expect(encryptionView("unlocked", 15).status).toBe("On and unlocked. Locks after 15 minutes without use.");
-    expect(encryptionView("unlocked", 60).status).toBe("On and unlocked. Locks after 1 hour without use.");
-    expect(encryptionView("unlocked", 0).status).toBe("On and unlocked. Locks when you lock it or close the browser.");
+    expect(encryptionView(status("off"))).toMatchObject({ turnOn: true, manage: false, lockNow: false });
+    expect(encryptionView(status("locked"))).toMatchObject({ turnOn: false, manage: true, lockNow: false });
+    expect(encryptionView(status("unlocked"))).toMatchObject({ turnOn: false, manage: true, lockNow: true });
+    expect(encryptionView(status("off")).status).toBe("Off. Your profile and documents are stored without a passphrase.");
+    expect(encryptionView(status("locked")).status).toBe("On and locked. Open Fill, Profile, or Documents to unlock.");
+    expect(encryptionView(status("unlocked")).status).toBe("On and unlocked. Locks after 15 minutes without use.");
+    expect(encryptionView(status("unlocked", { autoLockMinutes: 60 })).status).toBe("On and unlocked. Locks after 1 hour without use.");
+    expect(encryptionView(status("unlocked", { autoLockMinutes: 0 })).status).toBe("On and unlocked. Locks when you lock it or close the browser.");
+  });
+
+  it("says a turn-on or turn-off that stopped partway is not finished, never that it is on and unlocked", () => {
+    const sealing = encryptionView(status("unlocked", { unfinished: "seal" }));
+    expect(sealing.status).toBe("On, but not finished: some of your data isn’t encrypted yet. That continues the next time the extension is used.");
+    expect(sealing.status).not.toContain("unlocked");
+    expect(encryptionView(status("unlocked", { unfinished: "open" })).status).toBe("Turning encryption off didn’t finish. It continues the next time the extension is used.");
+    expect(encryptionView(status("locked", { unfinished: "seal" })).status).toBe("On and locked. The last change didn’t finish; it continues after you unlock.");
+  });
+
+  it("asks whether the vault locked just after it is due, and only while it can lock on time", () => {
+    const now = 1_000_000;
+    expect(lockCheckDelay(status("unlocked", { locksAt: now + 60_000 }), now)).toBe(60_000 + LOCK_CHECK_MARGIN_MS);
+    // Already due (a throttled timer, a panel brought back): ask now.
+    expect(lockCheckDelay(status("unlocked", { locksAt: now - 5_000 }), now)).toBe(LOCK_CHECK_MARGIN_MS);
+    expect(lockCheckDelay(status("unlocked", { locksAt: null }), now)).toBeNull();
+    expect(lockCheckDelay(status("locked", { locksAt: now + 60_000 }), now)).toBeNull();
+    expect(lockCheckDelay(status("off"), now)).toBeNull();
+    // Past what a browser timer can wait: capped, and asked again then.
+    expect(lockCheckDelay(status("unlocked", { locksAt: now + 2 ** 40 }), now)).toBe(2_147_483_647);
+  });
+
+  it("drops the profile editor's unsaved changes on erasing, and only then", () => {
+    expect(discardsUnsavedProfile("reset")).toBe(true);
+    for (const action of ["enable", "unlock", "lock", "change", "disable"] as const) {
+      expect(discardsUnsavedProfile(action)).toBe(false);
+    }
+  });
+
+  it("says the auto-lock counts any use of the extension", () => {
+    expect(AUTO_LOCK_HINT).toBe("After this long without using the extension, the passphrase is needed again. Closing the browser always locks.");
   });
 
   it("offers 5, 15, and 60 minutes or never, keeping a value set some other way", () => {
@@ -66,12 +107,17 @@ describe("vault view", () => {
   });
 
   it("says what went wrong in words that say what to do, and a storage failure in its own", () => {
-    expect(vaultErrorText({ ok: false, error: "wrong-passphrase", message: "x", state: "locked" })).toBe("That passphrase is not right. Check it and try again.");
-    expect(vaultErrorText({ ok: false, error: "weak-passphrase", message: "x", state: "off" })).toBe("Use at least 8 characters.");
-    expect(vaultErrorText({ ok: false, error: "wrong-state", message: "x", state: "unlocked" })).toContain("try again");
-    expect(vaultErrorText({ ok: false, error: "storage", message: "Couldn’t change the stored data: quota exceeded", state: "off" })).toBe(
+    expect(vaultErrorText({ ok: false, error: "wrong-passphrase", message: "x", ...status("locked") })).toBe("That passphrase is not right. Check it and try again.");
+    expect(vaultErrorText({ ok: false, error: "weak-passphrase", message: "x", ...status("off") })).toBe("Use at least 8 characters.");
+    expect(vaultErrorText({ ok: false, error: "wrong-state", message: "x", ...status("unlocked") })).toContain("try again");
+    expect(vaultErrorText({ ok: false, error: "storage", message: "Couldn’t change the stored data: quota exceeded", ...status("off") })).toBe(
       "Couldn’t change the stored data: quota exceeded",
     );
+    expect(vaultErrorText({ ok: false, error: "damaged", message: "x", ...status("locked") })).toContain("Forgot your passphrase?");
+    expect(vaultErrorText({ ok: false, error: "unfinished", message: "x", ...status("unlocked", { unfinished: "seal" }) })).toBe(
+      "Couldn’t finish. On, but not finished: some of your data isn’t encrypted yet. That continues the next time the extension is used.",
+    );
+    expect(vaultErrorText({ ok: false, error: "unfinished", message: "x", ...status("unlocked", { unfinished: "open" }) })).toContain("Turning encryption off didn’t finish.");
   });
 
   it("says what each action is doing and what it did", () => {
