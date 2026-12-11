@@ -63,6 +63,7 @@ import {
   highlightNeeded,
   entrySwitch,
   isEdited,
+  NOTHING_TO_FILL,
   planRows,
   type EntryOption,
   type EntryRow,
@@ -686,6 +687,7 @@ function valueEditor(row: PlanRow, edit: NonNullable<PlanRow["edit"]>, kept: Kep
   control.className = `plan-value plan-edit plan-edit-${edit.editor.kind}`;
   control.dataset.ref = row.ref;
   control.dataset.section = edit.section;
+  control.dataset.block = String(edit.entry);
   control.dataset.entry = kept?.entry ?? String(edit.entry);
   entryOptions.set(row.ref, edit.entries);
   control.dataset.planned = kept?.planned ?? edit.value;
@@ -697,6 +699,8 @@ function valueEditor(row: PlanRow, edit: NonNullable<PlanRow["edit"]>, kept: Kep
     control.closest(".plan-row")?.classList.remove("filled", "failed");
     markEdited(control);
     if (isEdited(control.value, control.dataset.planned ?? "")) tickRow(control);
+    // Emptying a row, or filling an emptied one, changes what Fill would write.
+    updateFillButton();
   };
   control.addEventListener("input", changed);
   control.addEventListener("change", changed);
@@ -751,18 +755,24 @@ const entryOptions = new Map<string, EntryOption[]>();
 function entryRows(): EntryRow[] {
   return Array.from(el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]"), (control) => {
     const options = entryOptions.get(control.dataset.ref!) ?? [];
-    const entry = Number(control.dataset.entry);
-    return { ref: control.dataset.ref!, section: control.dataset.section ?? "", entry, entries: options.length > 0 ? options.map((option) => option.entry) : [entry] };
+    const block = Number(control.dataset.block);
+    return { ref: control.dataset.ref!, section: control.dataset.section ?? "", block, entries: options.length > 0 ? options.map((option) => option.entry) : [block] };
   });
 }
 
 /** Puts an entry's value in a row: its planned value now, so the row is not "edited", and ticked, as a wish to fill it. */
 function switchEntry(ref: string, to: number): void {
   const control = el.planOutput.querySelector<ValueControl>(`.plan-edit[data-ref="${CSS.escape(ref)}"]`);
+  if (!control) return;
   const choice = entryOptions.get(ref)?.find((option) => option.entry === to);
-  if (!control || !choice) return;
+  if (!choice) {
+    // A row only its own entry fills (no picker): back on that entry, it fills again.
+    if (Number(control.dataset.entry) === to) tickRow(control);
+    return;
+  }
   const picker = el.planOutput.querySelector<HTMLSelectElement>(`select.plan-entry[data-ref="${CSS.escape(ref)}"]`);
   if (picker) picker.value = String(to);
+  control.closest(".plan-row")?.classList.remove("filled", "failed");
   control.dataset.entry = String(to);
   control.dataset.planned = choice.value;
   setControlValue(control, choice.value);
@@ -979,7 +989,9 @@ function selectedRefs(): { refs: Set<string>; files: Set<string> } {
   const refs = new Set<string>();
   const files = new Set<string>();
   for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
-    if (box.checked) {
+    // A ticked row emptied in review fills nothing, so it is not counted or sent.
+    const control = el.planOutput.querySelector<ValueControl>(`.plan-edit[data-ref="${CSS.escape(box.dataset.ref!)}"]`);
+    if (box.checked && control?.value !== "") {
       refs.add(box.dataset.ref!);
       if (box.dataset.file) {
         files.add(box.dataset.ref!);
@@ -1028,6 +1040,12 @@ async function runFill(): Promise<void> {
       .filter((request) => request.value !== ""),
     ...current.plan.attachments.filter((a) => refs.has(a.ref)).map((a) => ({ ref: a.ref, documentId: chosenDocument(a.ref, a.documentId) })),
   ];
+  if (requests.length === 0) {
+    // Every ticked row was emptied: nothing goes to the page, and nothing is learned from a fill that did not happen.
+    setRunStatus(NOTHING_TO_FILL, "error");
+    return;
+  }
+  const sent = new Set(requests.map((request) => request.ref));
   const button = document.getElementById("fill-button") as HTMLButtonElement | null;
   if (button) {
     button.textContent = "Filling…";
@@ -1056,13 +1074,15 @@ async function runFill(): Promise<void> {
     outcome.filled,
   );
   setRunStatus(fillSummary(outcome, files), outcome.filled.length === 0 ? "error" : undefined);
+  const filled = new Set(outcome.filled);
   const failed = new Set(outcome.failed.map((f) => f.ref));
   for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
     const row = box.closest(".plan-row");
-    if (!row || !refs.has(box.dataset.ref!)) {
+    // Only what was sent has an outcome; an emptied row was not written either way.
+    if (!row || !sent.has(box.dataset.ref!)) {
       continue;
     }
-    row.classList.toggle("filled", !failed.has(box.dataset.ref!));
+    row.classList.toggle("filled", filled.has(box.dataset.ref!));
     row.classList.toggle("failed", failed.has(box.dataset.ref!));
   }
   updateFillButton();

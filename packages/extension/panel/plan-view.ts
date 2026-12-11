@@ -65,30 +65,35 @@ export function shownValue(editor: ValueEditor | undefined, value: string): stri
   return value;
 }
 
-/** A review row as an entry switch sees it: its section, the entry it fills from now, and the entries that can fill it. */
+/**
+ * A review row as an entry switch sees it: its section, its block (the
+ * entry the plan gave it, which never changes, so a form's second address
+ * block stays apart however the user switches), and the entries that can
+ * fill it.
+ */
 export interface EntryRow {
   ref: string;
   section: string;
-  entry: number;
+  block: number;
   entries: readonly number[];
 }
 
 /**
- * What switching one row to another entry does to the rest, so an address
- * or a job is never mixed: the rows of its section that fill from the same
- * entry follow it, and one the new entry cannot fill is unticked rather
- * than left filling from the old one. Rows on another entry (a second
- * address block on the form) stay as they are.
+ * What switching one row to another entry does to the rest of its block,
+ * so an address or a job is never mixed: the block's rows the new entry
+ * can fill switch with it (and are ticked again if an earlier switch
+ * unticked them), and one it cannot fill is unticked rather than left
+ * filling from another entry. Other blocks of the section stay as they are.
  */
 export function entrySwitch(rows: readonly EntryRow[], ref: string, to: number): { switched: string[]; unticked: string[] } {
   const row = rows.find((candidate) => candidate.ref === ref);
   const switched: string[] = [];
   const unticked: string[] = [];
-  if (!row || row.entry === to) {
+  if (!row) {
     return { switched, unticked };
   }
   for (const other of rows) {
-    if (other.ref === ref || other.section !== row.section || other.entry !== row.entry) {
+    if (other.ref === ref || other.section !== row.section || other.block !== row.block) {
       continue;
     }
     (other.entries.includes(to) ? switched : unticked).push(other.ref);
@@ -221,11 +226,17 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** When every ticked row was emptied in review: nothing is sent to the page. */
+export const NOTHING_TO_FILL = "The ticked rows are empty, so there is nothing to fill.";
+
 /**
  * The run-status line after a fill. `fileRefs` says which refs were
  * attachments, so files are counted as such rather than as fields.
  */
 export function fillSummary(outcome: FillOutcome, fileRefs: ReadonlySet<string> = new Set()): string {
+  if (outcome.filled.length === 0 && outcome.failed.length === 0) {
+    return NOTHING_TO_FILL;
+  }
   const filledFiles = outcome.filled.filter((ref) => fileRefs.has(ref)).length;
   const filledFields = outcome.filled.length - filledFiles;
   if (outcome.failed.length === 0) {

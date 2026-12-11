@@ -17,7 +17,7 @@ import {
   scanSummary,
   shownValue,
   skipText,
-  withAssigned,
+  withAssigned, NOTHING_TO_FILL
 } from "./plan-view";
 
 const plan: FillPlan = {
@@ -108,15 +108,32 @@ describe("planRows", () => {
 
   it("switches a section's rows on the same entry together, and unticks one the new entry cannot fill", () => {
     const rows = [
-      { ref: "#city", section: "address", entry: 0, entries: [0, 1] },
-      { ref: "#street", section: "address", entry: 0, entries: [0, 1] },
-      { ref: "#zip", section: "address", entry: 0, entries: [0] },
-      { ref: "#mail-city", section: "address", entry: 1, entries: [0, 1] },
-      { ref: "#employer", section: "employment", entry: 0, entries: [0, 1] },
+      { ref: "#city", section: "address", block: 0, entries: [0, 1] },
+      { ref: "#street", section: "address", block: 0, entries: [0, 1] },
+      { ref: "#zip", section: "address", block: 0, entries: [0] },
+      { ref: "#mail-city", section: "address", block: 1, entries: [0, 1] },
+      { ref: "#employer", section: "employment", block: 0, entries: [0, 1] },
     ];
     expect(entrySwitch(rows, "#city", 1)).toEqual({ switched: ["#street"], unticked: ["#zip"] });
-    expect(entrySwitch(rows, "#city", 0)).toEqual({ switched: [], unticked: [] });
+    // Back to the first entry: the row it unticked can fill again, so it switches (and is ticked) with the rest.
+    expect(entrySwitch(rows, "#city", 0)).toEqual({ switched: ["#street", "#zip"], unticked: [] });
     expect(entrySwitch(rows, "#nothing", 1)).toEqual({ switched: [], unticked: [] });
+  });
+
+  it("keeps a form's blocks apart, so two jobs can trade places", () => {
+    const rows = [
+      { ref: "#employer-a", section: "employment", block: 0, entries: [0, 1] },
+      { ref: "#title-a", section: "employment", block: 0, entries: [0, 1] },
+      { ref: "#employer-b", section: "employment", block: 1, entries: [0, 1] },
+      { ref: "#title-b", section: "employment", block: 1, entries: [0, 1] },
+    ];
+    // Both blocks on the second job for a moment: the next switch still moves only its own block.
+    expect(entrySwitch(rows, "#employer-a", 1)).toEqual({ switched: ["#title-a"], unticked: [] });
+    expect(entrySwitch(rows, "#employer-b", 0)).toEqual({ switched: ["#title-b"], unticked: [] });
+  });
+
+  it("says there was nothing to fill rather than an empty sentence", () => {
+    expect(fillSummary({ filled: [], failed: [] })).toBe(NOTHING_TO_FILL);
   });
 
   it("outlines a row again only when it changes, or now wants scrolling", () => {
