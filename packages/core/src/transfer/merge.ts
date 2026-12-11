@@ -103,29 +103,64 @@ function equalOn(fields: readonly string[], a: SectionValues, b: SectionValues):
   return fields.every((field) => a[field] !== undefined && b[field] !== undefined && foldValue(a[field]!) === foldValue(b[field]!));
 }
 
+/** The identity set that decides between two entries (the first both hold, by its index in IDENTITY), and whether they agree on it. */
+function decide(section: RepeatingSectionId, a: SectionValues, b: SectionValues): { set: number; same: boolean } | undefined {
+  const sets = IDENTITY[section];
+  for (let set = 0; set < sets.length; set++) {
+    if (holds(sets[set]!, a, b)) {
+      return { set, same: equalOn(sets[set]!.fields, a, b) };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Whether two entries are the same entry, by the first identity set both
  * hold (see IDENTITY): `stored`'s values for that set's fields, or undefined
  * when no set is held by both or the one that decides differs.
  */
 export function sharedIdentity(section: RepeatingSectionId, stored: SectionValues, incoming: SectionValues): SectionValues | undefined {
-  for (const set of IDENTITY[section]) {
-    if (!holds(set, stored, incoming)) {
-      continue;
-    }
-    return equalOn(set.fields, stored, incoming) ? Object.fromEntries(set.fields.map((field) => [field, stored[field]!])) : undefined;
-  }
-  return undefined;
+  const decided = decide(section, stored, incoming);
+  return decided?.same ? Object.fromEntries(IDENTITY[section][decided.set]!.fields.map((field) => [field, stored[field]!])) : undefined;
 }
 
-/** The entry a fill-in's `match` names: one equal on those fields, under the set they make (a start-less job match needs a start-less entry). */
-function findMatched(section: RepeatingSectionId, entries: readonly SectionValues[], match: SectionValues): SectionValues | undefined {
-  const fields = Object.keys(match).sort();
-  const set = IDENTITY[section].find((candidate) => candidate.fields.length === fields.length && [...candidate.fields].sort().every((field, index) => field === fields[index]));
-  if (!set) {
+/**
+ * The stored entry `incoming` is, if any: the one matched through the most
+ * telling identity set. A fallback set (any after the section's first) never
+ * guesses: it counts only when exactly one stored entry matches through it
+ * and none matches through an earlier set; otherwise the entry is new.
+ * `only` limits which sets may match (the first alone, or one by its index).
+ */
+export function matchStored(
+  section: RepeatingSectionId,
+  entries: readonly SectionValues[],
+  incoming: SectionValues,
+  only?: number,
+): { index: number; set: number } | undefined {
+  let best: { index: number; set: number } | undefined;
+  let ties = 0;
+  entries.forEach((entry, index) => {
+    const decided = decide(section, entry, incoming);
+    if (!decided?.same) {
+      return;
+    }
+    if (!best || decided.set < best.set) {
+      best = { index, set: decided.set };
+      ties = 1;
+    } else if (decided.set === best.set) {
+      ties += 1;
+    }
+  });
+  if (!best || (only !== undefined && best.set !== only) || (best.set > 0 && ties > 1)) {
     return undefined;
   }
-  return entries.find((entry) => holds(set, entry, match) && equalOn(set.fields, entry, match));
+  return best;
+}
+
+/** The index in IDENTITY of the set whose fields a fill-in's `match` names, or -1. */
+function setNamed(section: RepeatingSectionId, match: SectionValues): number {
+  const fields = Object.keys(match).sort();
+  return IDENTITY[section].findIndex((candidate) => candidate.fields.length === fields.length && [...candidate.fields].sort().every((field, index) => field === fields[index]));
 }
 
 /** The fields `incoming` would add to `stored` (those it lacks), and the ones both hold with other values. */
@@ -188,10 +223,17 @@ export function proposeImport(current: Profile, incoming: { profile: Profile; do
         if (kept.some((existing) => covers(existing, values))) {
           return;
         }
-        const stored = profile[id].find((existing) => sharedIdentity(id, existing, values) !== undefined);
-        if (stored) {
-          // The same entry, holding more or other: only what the stored one lacks is offered.
-          const { missing, differing } = fillOf(stored, values);
+        // Each stored entry as the items proposed so far would leave it: a BSc fill-in makes a stored
+        // "Westmere, Maths" a BSc, so a later MSc in the same field is not that entry.
+        const seen = profile[id].map((existing) => {
+          const earlier = fills.get(existing);
+          return earlier ? { ...existing, ...earlier.values } : existing;
+        });
+        const found = matchStored(id, seen, values);
+        if (found) {
+          const stored = profile[id][found.index]!;
+          // The same entry, holding more or other: only what the stored one (and an earlier item for it) lacks is offered.
+          const { missing, differing } = fillOf(seen[found.index]!, values);
           const earlier = fills.get(stored);
           if (earlier) {
             fillIn(earlier.values, missing);
@@ -339,7 +381,10 @@ export function applyImport(current: Profile, chosen: readonly ImportItem[]): { 
           break;
         }
         // The same entry saved since the review (another panel, an earlier import): filled in, never added twice.
-        const same = next[section].find((existing) => sharedIdentity(section, existing, values) !== undefined);
+        // Only the section's first, most telling set may say so here: the review judged this entry new
+        // against the entries stored then, and a fallback set would override that verdict on a guess.
+        const found = matchStored(section, next[section], values, 0);
+        const same = found ? next[section][found.index] : undefined;
         if (same) {
           if (fillIn(same, values) > 0) {
             outcome.changed += 1;
@@ -356,8 +401,11 @@ export function applyImport(current: Profile, chosen: readonly ImportItem[]): { 
         const section = isRepeatingSection(item.section) ? item.section : undefined;
         const match = section ? entryValues(section, item.match) : undefined;
         const values = section ? entryValues(section, item.values) : undefined;
-        // The same entry, found again by the fields that matched: it may have moved since the review.
-        const entry = section && match && values ? findMatched(section, next[section], match) : undefined;
+        // The same entry, found again: the one the match and the values together decide on through the set
+        // the match names (it may have moved since the review), never one an earlier set says is another.
+        const named = section && match ? setNamed(section, match) : -1;
+        const found = section && match && values && named >= 0 ? matchStored(section, next[section], { ...values, ...match }, named) : undefined;
+        const entry = section && found ? next[section][found.index] : undefined;
         // Only fields still empty: one filled in since the review is left as it is.
         const filled = entry && values ? fillIn(entry, values) : 0;
         if (filled > 0) {

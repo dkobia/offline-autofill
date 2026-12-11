@@ -111,6 +111,15 @@ export function unsavedText(operation: Extract<Operation, "export" | "read-impor
   return operation === "export" ? "Save your profile changes first, so the backup includes them." : "Save your profile changes first, so importing doesn’t lose them.";
 }
 
+/**
+ * Why a picked file was not read: another task was running when it came
+ * back from the picker. With the passphrase card open the file stays, and a
+ * second Open reads it; without one there is nothing to press, so it goes.
+ */
+export function busyImportText(kept: boolean): string {
+  return kept ? "Another task is still running. Click Open again when it finishes." : "Another task was still running, so the file wasn’t read. Choose it again when that finishes.";
+}
+
 const SOURCE_LABELS: Record<ImportSource, string> = {
   backup: "From an Offline Autofill backup",
   "json-resume": "From a JSON Resume",

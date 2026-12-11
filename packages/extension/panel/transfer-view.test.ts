@@ -17,6 +17,7 @@ import {
   protectByDefault,
   refusedText,
   unsavedText,
+  busyImportText,
 } from "./transfer-view";
 
 const resume: BackupDocument = {
@@ -90,6 +91,8 @@ describe("import errors and refusals", () => {
     expect(unsavedText("export")).toBe("Save your profile changes first, so the backup includes them.");
     expect(unsavedText("read-import")).toBe("Save your profile changes first, so importing doesn’t lose them.");
     expect(unsavedText("apply-import")).toBe(unsavedText("read-import"));
+    expect(busyImportText(true)).toBe("Another task is still running. Click Open again when it finishes.");
+    expect(busyImportText(false)).toBe("Another task was still running, so the file wasn’t read. Choose it again when that finishes.");
   });
 });
 

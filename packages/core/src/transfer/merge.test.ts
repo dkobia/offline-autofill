@@ -3,7 +3,7 @@ import { transferFixture } from "../fixtures.test-util";
 import { normalizeProfile, type Profile } from "../profile/schema";
 import type { BackupDocument } from "./backup";
 import { fromJsonResume } from "./json-resume";
-import { applyImport, importItemSection, proposeImport, sameDocument, sharedIdentity, type ImportItem } from "./merge";
+import { applyImport, importItemSection, matchStored, proposeImport, sameDocument, sharedIdentity, type ImportItem } from "./merge";
 
 const current: Profile = normalizeProfile({
   identity: { firstName: "Ada", lastName: "Lovelace" },
@@ -142,6 +142,74 @@ describe("the same entry, told by its identity", () => {
       ],
     });
     expect(proposeImport(stored, { profile: twice, documents: [] }).map((item) => [item.id, item.kind === "fill" && item.values])).toEqual([["fill:employment:0", { location: "London" }]]);
+  });
+
+  describe("two degrees at one school in the same field", () => {
+    const westmere = { institution: "Westmere College", fieldOfStudy: "Mathematics" };
+    const bsc = { ...westmere, degree: "Bachelor of Science", startDate: "2013-09", endDate: "2017-06" };
+    const msc = { ...westmere, degree: "Master of Science", startDate: "2016-09", endDate: "2017-09" };
+    const file = normalizeProfile({ education: [bsc, msc] });
+    const fillFor = (degree: object): ImportItem => ({ id: "fill:education:0", kind: "fill", section: "education", match: westmere, values: degree as Record<string, string> });
+
+    it("fills the stored school from the first degree only, and proposes the second as its own entry", () => {
+      const stored = normalizeProfile({ education: [westmere] });
+      const items = proposeImport(stored, { profile: file, documents: [] });
+      expect(items).toEqual([
+        { id: "fill:education:0", kind: "fill", section: "education", match: westmere, values: { degree: "Bachelor of Science", startDate: "2013-09", endDate: "2017-06" } },
+        { id: "entry:education:1", kind: "entry", section: "education", values: msc },
+      ]);
+    });
+
+    it("adds the second degree, never folding it into the stored school, when only it is ticked", () => {
+      const stored = normalizeProfile({ education: [westmere] });
+      const [, entry] = proposeImport(stored, { profile: file, documents: [] });
+      const { profile, outcome } = applyImport(stored, [entry!]);
+      expect(profile.education).toEqual([westmere, msc]);
+      expect(outcome).toEqual({ added: 1, changed: 0, skipped: 0 });
+    });
+
+    it("fills the entry the match and its values decide on, not the first sharing the fallback fields", () => {
+      const fill = fillFor({ degree: "Master of Science", startDate: "2016-09" });
+      // A BSc in the same field saved since the review sits first: its degree and start say it is another entry.
+      const since = normalizeProfile({ education: [bsc, westmere] });
+      const { profile, outcome } = applyImport(since, [fill]);
+      expect(profile.education).toEqual([bsc, { ...westmere, degree: "Master of Science", startDate: "2016-09" }]);
+      expect(outcome).toEqual({ added: 0, changed: 1, skipped: 0 });
+      // The same MSc saved since: the bare entry is no longer the one, so nothing is filled.
+      const saved = normalizeProfile({ education: [westmere, msc] });
+      expect(applyImport(saved, [fill])).toMatchObject({ outcome: { changed: 0, skipped: 1 }, profile: { education: [westmere, msc] } });
+    });
+
+    it("matches the stored entry through the most telling set, not the first in the list", () => {
+      const stored = normalizeProfile({ education: [westmere, { ...westmere, degree: "Master of Science", startDate: "2016-09" }] });
+      expect(proposeImport(stored, { profile: normalizeProfile({ education: [msc] }), documents: [] })).toEqual([
+        {
+          id: "fill:education:0",
+          kind: "fill",
+          section: "education",
+          match: { institution: "Westmere College", degree: "Master of Science", startDate: "2016-09" },
+          values: { endDate: "2017-09" },
+        },
+      ]);
+    });
+
+    it("chooses by the earliest set, refuses a tie on a fallback set, and can be held to one set", () => {
+      const withMsc = { ...westmere, degree: "Master of Science", startDate: "2016-09" };
+      expect(matchStored("education", [westmere, withMsc], msc)).toEqual({ index: 1, set: 0 });
+      expect(matchStored("education", [westmere], msc)).toEqual({ index: 0, set: 2 });
+      expect(matchStored("education", [westmere, { ...westmere, gpa: "3.7" }], msc)).toBeUndefined();
+      // Held to the first set, a fallback match does not count.
+      expect(matchStored("education", [westmere], msc, 0)).toBeUndefined();
+      // A tie on the first set is two copies of one entry: the first is taken.
+      expect(matchStored("education", [withMsc, withMsc], msc)).toEqual({ index: 0, set: 0 });
+    });
+
+    it("never guesses through a fallback set two stored entries share: the entry is new", () => {
+      const stored = normalizeProfile({ education: [westmere, { ...westmere, gpa: "3.7" }] });
+      expect(proposeImport(stored, { profile: normalizeProfile({ education: [bsc] }), documents: [] }).map((item) => item.kind)).toEqual(["entry"]);
+      // A fill whose fallback match two entries now share is skipped, not given to the first.
+      expect(applyImport(stored, [fillFor({ degree: "Bachelor of Science" })]).outcome).toEqual({ added: 0, changed: 0, skipped: 1 });
+    });
   });
 
   it("fills in, never adds twice, a job saved elsewhere between the review and the import", () => {

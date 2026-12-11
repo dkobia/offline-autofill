@@ -114,6 +114,7 @@ import {
   nothingToImportText,
   protectByDefault,
   unsavedText,
+  busyImportText,
 } from "./transfer-view";
 import {
   AUTO_LOCK_HINT,
@@ -2066,14 +2067,19 @@ async function runReadImport(passphrase: string | undefined): Promise<void> {
   if (!file) {
     return;
   }
-  if (!startTransfer("read-import")) {
-    // It cannot start (the editor took changes while the file was picked or read): the file's text, and any
-    // passphrase typed for it, go now rather than wait in memory for a pick that replaces them.
+  const verdict = canStart(state, "read-import");
+  if (!verdict.ok) {
     const asked = !el.importPassphraseForm.hidden;
-    dropImportFile();
-    if (asked) {
-      el.importButton.focus();
+    if (verdict.reason === "busy" && asked) {
+      // Another task is running: the card, the file, and the passphrase stay for a second Open.
+      showStatus(el.transferStatus, busyImportText(true), "error");
+      return;
     }
+    // The editor took changes while the file was picked or read (or a task was running and there is no card to
+    // press again): the file's text, and any passphrase typed for it, go now rather than wait in memory.
+    dropImportFile();
+    showStatus(el.transferStatus, verdict.reason === "busy" ? busyImportText(false) : unsavedText("read-import"), "error");
+    focusStatus(el.transferStatus);
     return;
   }
   // Emptied as it is sent: the passphrase is kept nowhere.
