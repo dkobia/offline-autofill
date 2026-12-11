@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Offline Autofill",
-  "version": "0.4.0",
-  "description": "Fill forms from a profile that never leaves your device. On-device models only (Chrome built-in, Ollama, LM Studio). No cloud.",
+  "name": "Offline Autofill - Local AI Form Filler",
+  "short_name": "Offline Autofill",
+  "version": "0.5.0",
+  "description": "AI form filler that runs entirely on your device. Fills any web form and attaches your resume. No cloud, no account, no telemetry.",
   "permissions": [
     "storage",
     "unlimitedStorage",
