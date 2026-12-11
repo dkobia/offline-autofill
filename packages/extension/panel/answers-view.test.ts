@@ -1,6 +1,6 @@
 import type { AnswerCandidate } from "@offline-autofill/core";
 import { describe, expect, it } from "vitest";
-import { answerRows, captureSummary, plannedValues, readAnswersErrorText, saveAnswersButtonText, savedText, targetTag, writtenAfterFill } from "./answers-view";
+import { answerRows, captureSummary, fillEmptyText, plannedValues, readAnswersErrorText, saveAnswersButtonText, savedText, targetTag, writtenAfterFill } from "./answers-view";
 
 function candidate(partial: Partial<AnswerCandidate>): AnswerCandidate {
   return { ref: "#x", label: "Q", question: "Q", value: "A", multiline: false, target: { kind: "answer" }, ...partial };
@@ -102,5 +102,13 @@ describe("plannedValues", () => {
       { ref: "#first", value: "Augusta Ada" },
       { ref: "#city", value: "London" },
     ]);
+  });
+});
+
+describe("fillEmptyText", () => {
+  it("asks for a scan once there is something to fill from, and says how to start before", () => {
+    expect(fillEmptyText(true)).toBe("Scan a page to see which of its fields can be filled from your profile.");
+    expect(fillEmptyText(false)).toContain("Save answers");
+    expect(fillEmptyText(false)).toContain("import a file");
   });
 });

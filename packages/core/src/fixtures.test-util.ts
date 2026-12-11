@@ -29,3 +29,18 @@ export function loadDemoPage(): Document {
 export function loadDemoProfile(): unknown {
   return JSON.parse(readFileSync(join(demoDir, "profile.json"), "utf8"));
 }
+
+/** An authored transfer fixture (fixtures/transfer/): a backup, a JSON Resume, or a vCard, as text. */
+export function transferFixture(name: string): string {
+  return readFileSync(join(fixturesDir, "transfer", name), "utf8");
+}
+
+/** The passphrase fixtures/transfer/backup-protected.json is sealed under. */
+export const FIXTURE_PASSPHRASE = "correct horse battery";
+
+/**
+ * The fixtures and tests seal with 1,000 PBKDF2 iterations to run fast;
+ * opening outside tests accepts only counts near the vault's own, so the
+ * tests open with this wider range.
+ */
+export const FIXTURE_ITERATIONS = { min: 1_000, max: 1_200_000 };

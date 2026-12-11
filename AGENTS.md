@@ -24,6 +24,7 @@ packages/
       capture/     # what the user typed by hand and asked to keep: candidates and where each goes
       summary/     # what the form is: page context + rules outline, and the model prompt + parser
       vault/       # encryption at rest: the passphrase-wrapped data key and the sealed record envelope (WebCrypto only)
+      transfer/    # backup and import: the backup file (backup.ts), JSON Resume and vCard readers, detection, and the reviewed merge (merge.ts)
   extension/
     platform/      # the only files that differ per browser, behind the Platform interface (storage, messaging, frames, the built-in model)
     background/    # settings, stored profile and documents (through the vault), engine clients, scan/fill orchestration
@@ -100,6 +101,33 @@ The capture path runs the fill pipeline backwards, on request only.
 The background runs `proposeAnswers` (`capture/candidates.ts`): the built-in heuristics and what the fill actually wrote (the panel sends the filled refs and their displayed values) decide which fields are new and where each would go (a new saved answer, an update to one asking the same question, or an empty built-in key the rules recognized).
 The panel lists the candidates ticked; `applyAnswers` saves the ticked ones into the stored profile under the profile lock and reports what changed.
 Saved answers are then keys: `answer.<id>`, described by their question, matched by the heuristics on whole-label equality (and sentence-length containment as a guess) before the patterns run, and offered to the model beside the built-in keys.
+"Save answers" needs no scan: a new user can fill a form by hand and start a profile from it.
+With a scan on screen, the answers must come from the page that was scanned (its plan says which values were the extension's own); a read from another tab drops the scan and asks again.
+
+Backup and import (`transfer/`) move the profile between browsers and start one from a file, on request only and never through a model.
+`export-profile` reads the profile (and the documents, only when the user ticks them) through the Vault and returns a file the panel saves with a Blob and an `<a download>`: plain JSON (`buildBackup`), or, with "Protect with a passphrase" (on by default while encryption is on), sealed whole by `sealBackup` with AES-GCM under a key PBKDF2-SHA256 derives from the export passphrase (`vault/crypto.ts`, the format and version as additional authenticated data).
+A sealed document that cannot be opened is left out and counted like a missing one, and a storage failure during the export's reads answers `storage`, never nothing.
+An export larger than an import would accept (`MAX_BACKUP_BYTES`, 60 MB in UTF-8 bytes, under the browser's message limit) is refused, never written; a document whose bytes cannot be read or would be refused on import is left out, and the answer counts it (`leftOut`).
+`read-import` detects the file (`detectImport`: a backup, plain or protected, a JSON Resume, or a vCard, first card only), reads it into the profile's own shape (`normalizeProfile`; months `YYYY-MM`, the birth date `YYYY-MM-DD`, a date with no month dropped rather than invented), and answers `proposeImport`'s items: a single field to add or change (both shown), a repeating entry to add unless one already covers it, a saved answer by its question, a document unless one with the same name, size, and bytes is stored.
+A repeating entry that is the same entry as a stored one is never added again: it is a "fill in" item that adds only the fields the stored entry lacks, never overwrites one it holds, and notes the fields whose values differ.
+Sameness is told by identity sets, most telling first (`sharedIdentity`): an address by street and postal code, else street and city; a school by institution, degree, and start, else institution and degree, else institution and field; a job by employer, title, and start, else employer and title only when neither has a start (two stints in one role stay two).
+The first set both entries hold decides, equal or not; a later set counts only when one side lacks a field of an earlier one.
+Among stored entries, the one matched through the earliest set is the match (`matchStored`), and a fallback set (any after the section's first) never guesses: it counts only when exactly one stored entry matches through it and none through an earlier set; otherwise the file's entry is new.
+A later entry of the file is compared with each stored entry as the items proposed so far would leave it, so a BSc filled into a stored "Westmere, Mathematics" makes an MSc in the same field a new entry; one that is still the same entry adds only what the first item lacks, so two items never fill one entry.
+At apply, a fill-in fills the entry its match and values together decide on through the set the match names (or an earlier set that says it is the same entry), and is skipped when none (or more than one, through a fallback set) does; an entry item fills in an entry saved elsewhere since the review only when the section's first set matches, and is otherwise added.
+A value over the import's caps (`transfer/limits.ts`: 1,000 characters on one line, 10,000 for prose and answers) is left out whole, never cut short, and the review lists it under "Left out"; a file that holds nothing the profile keeps is answered `empty`, so the panel says so rather than that the profile already holds it all.
+A JSON Resume country code that names no country (`ZZ`, an unassigned code) is dropped, never stored as "Unknown Region".
+The background holds nothing between the two steps; the panel shows the review and sends back what the user ticked.
+`apply-import` runs `applyImport` under the profile lock, applying an item only while what it was proposed against still holds (a field still holds the value shown, an entry is still missing), so repeating entries are added and never overwrite (an answer deleted since the review stays deleted); then it stores the ticked documents under the document lock through the intent and orphan protocol, with new ids.
+Once the profile is written the answer is `ok` whatever the documents do: a failure among them is its `error`, and a lock landing between the two is `lockedAfterProfile`, which the panel meets as a lock, its unlock reading the merged profile back.
+A file's document ids mean nothing: documents are told apart by name, size, and bytes.
+
+Profile saves from more than one panel never drop each other's work.
+The editor's `save-profile` carries `base`, the profile the editor started from, and the background, under the profile lock, lays only the editor's changes onto the profile as stored now (`mergeProfileEdits`, `profile/edits.ts`): identity and contact field by field, each repeating section whole, saved answers by id.
+A field, a repeating section, or an answer changed on both sides is a conflict: nothing is written, and the answer carries the stored profile and the parts; the panel shows the stored profile with the user's edits on it, still unsaved, so a second save keeps the user's version, and "Load saved profile" drops the edits for the profile as stored at that moment, read again.
+Two answers with the same question are a conflict too, and the one the user added or changed stays; an answer the editor merely still holds is never counted as the user's.
+A save without `base` writes the whole profile, as before.
+Every open panel also watches the profile and the documents index (`Platform.onStorageChanged`): a clean editor reloads at once, a dirty one keeps its edits and says the profile changed elsewhere (`profile-sync.ts`), and the documents list is read again unless a description is being typed.
 
 ## Invariants
 
@@ -134,6 +162,12 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   They are collected apart (`forms/uploads.ts`), mapped to document kinds, never to profile keys, and receive only stored documents the user reviewed; document content never feeds a text field.
   Visibility is not required of a file input (application systems hide the real control behind a styled button); disabled ones are skipped.
   An upload whose label reads as an identity document, card, or bank paper is blocked like the matching fields.
+- An import is reviewed before anything is written: `read-import` only proposes, and `apply-import` stores only the items the user ticked, re-checked against the stored profile under its lock.
+  An imported file never reaches a model or a prompt, and the parsers (`transfer/`) are rules-only and hand-written.
+  An export passphrase is never stored, logged, or put in an error, like the vault's; it travels only in the panel's message to the background, which uses it for that one file.
+  A wrong one is told only by the decryption failing.
+  The iteration count comes from the file, so only counts near the vault's (`SEALED_ITERATIONS`, 100,000 to 1,200,000) are opened; any other is damage, refused before any key work.
+  Export and import are protected requests: while locked they answer `{ locked: true }`, and the panel refuses both while the editor holds unsaved changes.
 - Blocked fields are never filled and never offered to the model: passwords, one-time codes, payment cards, bank accounts, government identifiers (`forms/sensitivity.ts`).
   Signals only escalate; page markup cannot launder a sensitive field into a harmless one.
   The summary prompt names only the kinds of blocked fields ("a password"), never the fields, and the outline's blocked list is rules-only so a page cannot talk the summary out of it.
@@ -196,6 +230,10 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The fake has session storage and a clock (`clock.now`), and the background runs with few PBKDF2 iterations; the "encryption at rest" block asserts on the raw fake storage that no value, document name, document byte, remembered site, or passphrase is stored while encryption is on.
   A migration started while a save's write is held (`migrateDuringSave`) proves the locks hold: without them the migration writes the old record back; failing writes (`failWrites`) cover the retry and the unfinished migration finished at the next use.
   Ciphertext is random base64 and now and then holds a short word, so a search for a secret skips sealed values or quotes the word as JSON holds it.
+  The "backup and import" block covers the export (plain, protected, too large, a weak passphrase), the round trip into another harness through review, JSON Resume and vCard proposals, the error codes, duplicate and damaged documents, a document store that fails or throws after the profile merged, a lock landing between the profile and the documents, documents left out of an export (missing, damaged, or sealed and unopenable), a storage failure during the export's reads, imports racing other profile writes, the same job, school, and address filled in rather than added twice, an empty file and over-long values, and an import into an encrypted store; no engine is called in any of it.
+  The "profile saves from more than one panel" block covers a save over an import made in another panel, two panels saving different fields, a conflict on a repeating section, and a locked save.
+  `core/src/transfer/` is tested against the authored samples in `fixtures/transfer/` (a JSON Resume, vCard 3.0 and 4.0, a plain and a protected backup; see its README), never a real person's file.
+  The protected sample and the tests seal with 1,000 iterations, so they open with `FIXTURE_ITERATIONS`, and the background with `vaultIterations` widens its range to match.
   `background/vault.test.ts` covers the Vault alone (auto-lock, `status` and `locksAt`, the lock-versus-read race, half-migrated stores, resuming without counting a use), and `core/src/vault/crypto.test.ts` the crypto.
   The fake tab can have subframes (`frames`, a fixture per frame id) and frames that never answer (`deadFrames`); the "frames" block covers a form embedded in a frame, a page split across frames, and a dead frame.
   `fixtures/screening-questions.html` is the capture fixture; `answered.test-util.ts` fills it in the way a person would (live values, not attributes).
@@ -204,9 +242,11 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The PDFs in `demo/documents/` are rendered from `demo/documents/src/` by `scripts/render-demo-documents.sh`.
 - Behavior changes require new or updated tests.
 - Exercise per-browser code through the `Platform` interface; don't mock `chrome.*` / `browser.*` inline.
-- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`) with tests; `main.ts` only renders and wires.
+- Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`, `transfer-view.ts`, `profile-sync.ts`) with tests; `main.ts` only renders and wires.
   `vault-view.ts` decides which view shows while locked (the unlock view in place of Fill, Profile, and Documents; Settings stays reachable), the Encryption section for each state, how the panel follows a vault change (`vaultEffects`) and whether an answer still applies (`answerApplies`), the passphrase checks and which field an error belongs beside, where focus goes after each request, when to ask for the status again, and the auto-lock choices.
-  `panel-state.ts` decides which operation may start (one at a time; no answer read or save while the profile editor has unsaved changes) and when action buttons are disabled.
+  `transfer-view.ts` decides the export form (protection's default, the warning when unprotected, the passphrase checks), where an import error shows (the passphrase form, beside the field, or the status line), and the import review's groups, rows (a change's two lines, a fill-in's note), and texts.
+  `profile-sync.ts` decides what the editor does when the stored profile changes elsewhere, and what a save that met a conflict says.
+  `panel-state.ts` decides which operation may start (one at a time; no answer read or save, export, or import while the profile editor has unsaved changes) and when action buttons are disabled.
 
 ## Evals
 

@@ -41,8 +41,8 @@
 
         <div class="controls">
           <button id="scan-button" class="primary" type="button">Scan this page</button>
-          <!-- Shown once the page has been scanned: saving answers is the step after filling. -->
-          <button id="save-answers-button" type="button" title="Keep what you typed into this form for next time" hidden>Save answers</button>
+          <!-- Needs no scan: a new user can fill a form by hand and save it to start a profile. -->
+          <button id="save-answers-button" type="button" title="Keep what you typed into this form for next time">Save answers</button>
         </div>
 
         <p id="run-status" class="run-status" hidden></p>
@@ -75,6 +75,62 @@
             <button id="offer-dismiss-button" type="button">Not now</button>
           </div>
         </div>
+        <!-- Backup and import: quiet actions; each opens its own card below them. -->
+        <div id="transfer" class="transfer">
+          <div id="transfer-actions" class="transfer-actions">
+            <button id="export-button" type="button" aria-expanded="false" aria-controls="export-form">Export</button>
+            <button id="import-button" type="button">Import</button>
+            <input id="import-file-input" type="file" hidden />
+          </div>
+          <form id="export-form" class="card" hidden>
+            <p id="export-intro" class="card-text"></p>
+            <label class="field">
+              <span class="field-label">Documents</span>
+              <span class="switch-row">
+                <input id="export-documents" class="switch" type="checkbox" role="switch" />
+                <span class="switch-text">Include documents</span>
+              </span>
+            </label>
+            <label class="field">
+              <span class="field-label">Protection</span>
+              <span class="switch-row">
+                <input id="export-protect" class="switch" type="checkbox" role="switch" />
+                <span class="switch-text">Protect with a passphrase</span>
+              </span>
+            </label>
+            <div id="export-passphrase-fields" class="card-group">
+              <label class="field">
+                <span class="field-label">Passphrase</span>
+                <input id="export-passphrase" type="password" autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="field">
+                <span class="field-label">Passphrase again</span>
+                <input id="export-again" type="password" autocomplete="off" spellcheck="false" />
+              </label>
+            </div>
+            <p id="export-error" class="field-error" hidden></p>
+            <p id="export-warning" class="card-text card-warning" hidden></p>
+            <div class="card-actions">
+              <button id="export-cancel" type="button">Cancel</button>
+              <button id="export-confirm" type="submit">Export</button>
+            </div>
+          </form>
+          <form id="import-passphrase-form" class="card" hidden>
+            <p id="import-passphrase-hint" class="card-text"></p>
+            <label class="field">
+              <span class="field-label">Passphrase</span>
+              <input id="import-passphrase" type="password" autocomplete="off" spellcheck="false" />
+            </label>
+            <p id="import-error" class="field-error" hidden></p>
+            <div class="card-actions">
+              <button id="import-passphrase-cancel" type="button">Cancel</button>
+              <button id="import-passphrase-confirm" type="submit">Open</button>
+            </div>
+          </form>
+          <p id="transfer-status" class="settings-status" role="status" tabindex="-1" hidden></p>
+        </div>
+        <!-- What an import would add or change, in place of the editor until it is imported or cancelled. -->
+        <div id="import-review" class="plan" aria-live="polite" hidden></div>
         <div id="profile-form"></div>
       </section>
 
@@ -276,7 +332,9 @@
 
     <!-- Outside the scroller so it stays put while the (long) profile form scrolls. -->
     <footer id="profile-footer" class="profile-footer" hidden>
-      <p id="profile-status" class="settings-status" hidden></p>
+      <p id="profile-status" class="settings-status" role="status" tabindex="-1" hidden></p>
+      <!-- Only after a save met a conflict: drops the edits for the profile as saved. -->
+      <button id="load-saved-profile-button" type="button" hidden>Load saved profile</button>
       <button id="save-profile-button" class="primary" type="button">Save profile</button>
     </footer>
 

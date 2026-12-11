@@ -1,0 +1,17 @@
+BEGIN:VCARD
+VERSION:4.0
+FN:Rowan Ashby
+N:Ashby;Rowan;;;
+EMAIL;TYPE=work:rowan.ashby@example.com
+TEL;VALUE=uri;TYPE="voice,cell";PREF=1:tel:+44-20-7946-0321
+TEL;VALUE=uri;TYPE=home:tel:+44-20-7946-0999
+ADR;TYPE=home;LABEL="27 Quillon Lane, Flat 2: London N1 9GU":;Flat 2;27 Quillon Lane;London;;N1 9GU;United Kingdom
+item1.URL:https://rowanashby.example
+X-SOCIALPROFILE;TYPE=github:https://github.com/rowanashby
+BDAY:--0214
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+FN:Second Card
+EMAIL:second@example.com
+END:VCARD

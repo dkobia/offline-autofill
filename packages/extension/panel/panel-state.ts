@@ -3,8 +3,16 @@
 // scan, fill, read, or save, and paints the DOM from it; the decisions live
 // here so they are unit tested.
 
-/** `vault` is any encryption request: turning it on or off, unlocking, locking, changing the passphrase, erasing. */
-export type Operation = "scan" | "fill" | "assign" | "read-answers" | "save-answers" | "save-profile" | "vault";
+/**
+ * `vault` is any encryption request: turning it on or off, unlocking,
+ * locking, changing the passphrase, erasing. `export`, `read-import`, and
+ * `apply-import` are the backup file out, a file read for review, and the
+ * ticked items merged in.
+ */
+export type Operation = "scan" | "fill" | "assign" | "read-answers" | "save-answers" | "save-profile" | "vault" | "export" | "read-import" | "apply-import";
+
+/** Operations that read or replace the stored profile as a whole, which unsaved editor changes would be missing from or lost to. */
+const NEEDS_SAVED_PROFILE: ReadonlySet<Operation> = new Set(["read-answers", "save-answers", "export", "read-import", "apply-import"]);
 
 export interface PanelState {
   /** One operation at a time: while one runs, the others wait. */
@@ -19,16 +27,18 @@ export type Refusal = "busy" | "profile-unsaved";
 
 /**
  * Whether an operation may start now. Nothing starts while another runs.
- * Reading or saving answers stores a profile and replaces the editor's copy
- * with what was stored, which would lose unsaved edits, so both wait until
- * the profile is saved; checked at the read and again at the confirm, since
- * the editor may have been used in between.
+ * Reading or saving answers, and reading or applying an import, store a
+ * profile and replace the editor's copy with what was stored, which would
+ * lose unsaved edits, so they wait until the profile is saved; checked at
+ * the read and again at the confirm, since the editor may have been used in
+ * between. An export writes the stored profile, which would leave unsaved
+ * edits out of the file, so it waits too.
  */
 export function canStart(state: PanelState, operation: Operation): { ok: true } | { ok: false; reason: Refusal } {
   if (state.busy) {
     return { ok: false, reason: "busy" };
   }
-  if (state.profileDirty && (operation === "read-answers" || operation === "save-answers")) {
+  if (state.profileDirty && NEEDS_SAVED_PROFILE.has(operation)) {
     return { ok: false, reason: "profile-unsaved" };
   }
   return { ok: true };

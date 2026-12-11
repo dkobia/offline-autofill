@@ -24,7 +24,6 @@ const MAX_ITERATIONS = 10_000_000;
 const WRAP_AAD = "offline-autofill:vault-key:1";
 /** A wrapped data key: 32 key bytes and the 16-byte GCM tag. */
 const WRAPPED_BYTES = 48;
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /** Stored in the clear: how to derive the key-encryption key, and the data key it wraps. Base64 fields. */
 export interface VaultRecord {
@@ -94,9 +93,35 @@ export function isVaultRecord(value: unknown): value is VaultRecord {
   );
 }
 
+/**
+ * Whether a text is well-formed base64 (the standard alphabet, padded to a
+ * multiple of four). A scan, not a regular expression: a document's bytes
+ * run to millions of characters, past what a backtracking match can take.
+ */
+export function isBase64(text: string): boolean {
+  if (text.length % 4 !== 0) {
+    return false;
+  }
+  const padding = text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0;
+  const end = text.length - padding;
+  for (let index = 0; index < end; index++) {
+    const code = text.charCodeAt(index);
+    const ok =
+      (code >= 65 && code <= 90) || // A-Z
+      (code >= 97 && code <= 122) || // a-z
+      (code >= 48 && code <= 57) || // 0-9
+      code === 43 || // +
+      code === 47; // /
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Well-formed base64 of exactly `bytes` bytes, so a damaged record is told apart before any decoding throws. */
 function isBase64Of(value: unknown, bytes: number): boolean {
-  if (typeof value !== "string" || !BASE64.test(value)) {
+  if (typeof value !== "string" || !isBase64(value)) {
     return false;
   }
   const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
@@ -162,6 +187,85 @@ export async function exportKey(dataKey: CryptoKey): Promise<string> {
 /** A data key from its exported form. */
 export function importKey(raw: string): Promise<CryptoKey> {
   return importRawKey(fromBase64(raw));
+}
+
+/**
+ * A text sealed under a passphrase alone, for something that leaves the
+ * vault (a backup file): AES-GCM under a key PBKDF2-SHA256 derives from the
+ * passphrase and its own random salt. Base64 fields.
+ */
+export interface PassphraseSealed {
+  iterations: number;
+  salt: string;
+  iv: string;
+  data: string;
+}
+
+/** The PBKDF2 iteration counts a sealed file may name. */
+export interface IterationRange {
+  min: number;
+  max: number;
+}
+
+/**
+ * Near the vault's own count, and nothing else: the count comes from the
+ * file, so a crafted one could otherwise make the key derivation run for
+ * minutes, or derive a key with next to no work. Tests that seal with few
+ * iterations open with a range of their own.
+ */
+export const SEALED_ITERATIONS: IterationRange = { min: 100_000, max: 2 * PBKDF2_ITERATIONS };
+
+/** Well-formed passphrase-sealed data: iterations in range, a salt and an IV of the right size, and base64 data at least a GCM tag long. */
+export function isPassphraseSealed(value: unknown, iterations: IterationRange = SEALED_ITERATIONS): value is PassphraseSealed {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const sealed = value as Record<string, unknown>;
+  return (
+    Number.isInteger(sealed.iterations) &&
+    (sealed.iterations as number) >= Math.max(1, iterations.min) &&
+    (sealed.iterations as number) <= Math.min(MAX_ITERATIONS, iterations.max) &&
+    isBase64Of(sealed.salt, SALT_BYTES) &&
+    isBase64Of(sealed.iv, IV_BYTES) &&
+    typeof sealed.data === "string" &&
+    sealed.data.length >= 24 &&
+    isBase64(sealed.data)
+  );
+}
+
+/** Seals a text under a passphrase, bound to `purpose` (additional authenticated data), with a fresh salt and IV. */
+export async function sealWithPassphrase(text: string, passphrase: string, purpose: string, iterations: number = PBKDF2_ITERATIONS): Promise<PassphraseSealed> {
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > MAX_ITERATIONS) {
+    throw new RangeError("Iterations out of range.");
+  }
+  const salt = randomBytes(SALT_BYTES);
+  const key = await deriveKek(passphrase, salt, iterations);
+  const iv = randomBytes(IV_BYTES);
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encode(purpose) }, key, encode(text));
+  return { iterations, salt: toBase64(salt), iv: toBase64(iv), data: toBase64(new Uint8Array(data)) };
+}
+
+/**
+ * The text a passphrase opens. Throws WrongPassphrase when it does not:
+ * GCM cannot tell a wrong passphrase from altered data, and neither can this.
+ */
+export async function openWithPassphrase(
+  sealed: PassphraseSealed,
+  passphrase: string,
+  purpose: string,
+  iterations: IterationRange = SEALED_ITERATIONS,
+): Promise<string> {
+  if (!isPassphraseSealed(sealed, iterations)) {
+    throw new TypeError("Not passphrase-sealed data.");
+  }
+  const key = await deriveKek(passphrase, fromBase64(sealed.salt), sealed.iterations);
+  let plain: ArrayBuffer;
+  try {
+    plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(sealed.iv), additionalData: encode(purpose) }, key, fromBase64(sealed.data));
+  } catch {
+    throw new WrongPassphrase();
+  }
+  return new TextDecoder().decode(plain);
 }
 
 async function wrap(dataKey: CryptoKey, passphrase: string, iterations: number): Promise<VaultRecord> {

@@ -47,6 +47,20 @@ Data stored before encryption was turned on may remain in the browser's storage 
 
 Removing the extension deletes all of it: the profile, the documents, the remembered fields, and the settings.
 
+### Backup files you export
+
+When you choose **Export**, the extension makes a file of your profile and saved answers, and your browser saves it where you choose.
+Documents are included only when you tick **Include documents**.
+The file is created on your device and is never sent anywhere; once saved, it is outside the extension, and keeping it safe is up to you.
+Unless you choose **Protect with a passphrase**, the file is plain text that anyone who has it can read, even when encryption is on in the extension.
+A protected file is encrypted with AES-GCM under a key PBKDF2-SHA256 derives from the passphrase you give it, which may differ from the extension's own.
+That passphrase is never stored, and there is no recovery: without it the file cannot be opened.
+Settings and remembered fields are never exported.
+
+When you choose **Import**, the extension reads the file you pick (a backup, a JSON Resume, or a vCard) on your device.
+It shows what the file would add or change, and stores only what you tick; it does not keep the file.
+An imported file is never sent anywhere, and no part of it is given to a model.
+
 If you use Chrome's built-in model (Gemini Nano), the model itself is Chrome's, not the extension's: Chrome downloads it once, from Google, when you click **Download model** in the extension's status, stores it with the browser, and shares it with every site and extension that uses it.
 The extension never starts that download on its own, and removing the extension does not remove the model; Chrome manages it, and `chrome://on-device-internals` shows it.
 

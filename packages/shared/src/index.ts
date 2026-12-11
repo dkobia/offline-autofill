@@ -11,8 +11,14 @@ import type {
   FormContext,
   FormOutline,
   FormSummary,
+  ImportErrorCode,
+  ImportItem,
+  ImportOutcome,
+  ImportSource,
   Profile,
+  ProfilePart,
   ReadValue,
+  RefusedDocument,
   SaveOutcome,
   SiteSummary,
   StoredDocument,
@@ -31,8 +37,14 @@ export type {
   FormContext,
   FormOutline,
   FormSummary,
+  ImportErrorCode,
+  ImportItem,
+  ImportOutcome,
+  ImportSource,
   Profile,
+  ProfilePart,
   ReadValue,
+  RefusedDocument,
   SavedAnswer,
   SaveOutcome,
   SiteSummary,
@@ -123,7 +135,13 @@ export type BackgroundRequest =
   | { type: "save-settings"; settings: Settings }
   | { type: "probe-engine"; settings: Settings }
   | { type: "get-profile" }
-  | { type: "save-profile"; profile: Profile }
+  /**
+   * `base` is the profile the editor started from (as last loaded or
+   * saved): only what changed from it is laid onto the stored profile, so a
+   * change made elsewhere meanwhile is kept. Without it the profile is
+   * written whole.
+   */
+  | { type: "save-profile"; profile: Profile; base?: Profile }
   | { type: "list-documents" }
   | { type: "add-document"; document: NewDocument }
   | { type: "update-document"; id: string; kind: DocumentKind; description: string }
@@ -142,6 +160,13 @@ export type BackgroundRequest =
   | { type: "clear-highlight"; tabId: number }
   /** Forgets one site's remembered fields, or every site's when no host is given. */
   | { type: "clear-site-mappings"; host?: string }
+  // Backup and import. The passphrases go no further than the background, and are never stored.
+  /** The stored profile (and documents, when asked) as a backup file's text, sealed under `passphrase` when one is given. */
+  | { type: "export-profile"; includeDocuments: boolean; passphrase?: string }
+  /** What a file would add to or change in the profile, for review; nothing is written. */
+  | { type: "read-import"; text: string; fileName: string; passphrase?: string }
+  /** Merges the items the user ticked from a read-import's proposal. */
+  | { type: "apply-import"; chosen: ImportItem[] }
   // Encryption at rest. Each answers a VaultResponse; the passphrases go no further than the background.
   | { type: "vault-status" }
   | { type: "vault-enable"; passphrase: string }
@@ -195,11 +220,50 @@ export type VaultResponse = ({ ok: true } & VaultStatus) | ({ ok: false; error: 
  * The one answer every request that reads or writes protected data gets
  * while the vault is locked (get-profile, save-profile, the document
  * requests, scan-page, fill-page, read-answers, save-answers, assign-field,
- * list-site-mappings, clear-site-mappings), so the panel checks one shape.
+ * list-site-mappings, clear-site-mappings, export-profile, read-import,
+ * apply-import), so the panel checks one shape.
  */
 export interface LockedResponse {
   locked: true;
 }
+
+export type ExportErrorCode = "weak-passphrase" | "too-large" | "storage";
+
+/**
+ * A backup file to save: its name and its text. Never stored by the extension.
+ * `leftOut` counts the documents whose bytes could not be read or would be refused on import, so the file goes without them.
+ */
+export type ExportProfileResponse =
+  | { ok: true; fileName: string; text: string; leftOut?: number }
+  | { ok: false; error: ExportErrorCode; message: string };
+
+/**
+ * What a file would do to the profile, item by item, for the user to tick.
+ * The background keeps none of it: the panel sends the ticked items back.
+ */
+export type ReadImportResponse =
+  /** `tooLong` labels the values left out for their length; `empty` says the file held nothing the profile keeps. */
+  | { ok: true; source: ImportSource; items: ImportItem[]; refused: RefusedDocument[]; tooLong: string[]; empty: boolean }
+  | { ok: false; error: ImportErrorCode; message: string };
+
+/**
+ * The profile and documents after an import, and what changed. Once the
+ * profile is written the answer is `ok`, whatever happens to the documents
+ * after it: `error` says why chosen documents were not stored, `documents`
+ * is absent when the stored list could not be read back, and
+ * `lockedAfterProfile` says the extension locked between the two, so the
+ * panel meets the lock (and its unlock reads the merged profile back).
+ */
+export type ApplyImportResponse =
+  | {
+      ok: true;
+      profile: Profile;
+      documents?: StoredDocument[];
+      outcome: ImportOutcome & { documents: number };
+      error?: string;
+      lockedAfterProfile?: true;
+    }
+  | { ok: false; error: "storage"; message: string };
 
 /** A value the fill plan assigned to a field, as the panel remembers it. */
 export interface PlannedValue {
@@ -218,6 +282,13 @@ export interface ProbeEngineResponse {
 export interface GetProfileResponse {
   profile: Profile;
 }
+
+/**
+ * A save answers the profile as stored after it, or, when a part the user
+ * changed was also changed elsewhere since `base`, a conflict: nothing is
+ * written, and `profile` is the stored profile, for the panel to rebase on.
+ */
+export type SaveProfileResponse = GetProfileResponse | { conflict: true; profile: Profile; parts: ProfilePart[] };
 
 /** The stored documents, metadata only, after any change; `error` says why a change did not take. */
 export interface ListDocumentsResponse {

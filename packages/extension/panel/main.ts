@@ -3,23 +3,28 @@
 // how the plan, profile, and documents look comes from the pure view
 // modules next to this file. This module reads, paints, and wires.
 
-import { guessDocumentKind, isProfileEmpty, normalizeDocuments, normalizeProfile, type DocumentKind, type Profile, type StoredDocument } from "@offline-autofill/core";
+import { guessDocumentKind, isProfileEmpty, mergeProfileEdits, normalizeDocuments, normalizeProfile, type DocumentKind, type Profile, type StoredDocument } from "@offline-autofill/core";
 import type {
   AddDocumentResponse,
   AnswerCandidate,
+  ApplyImportResponse,
   AssignFieldResponse,
   DescribeResponse,
   EngineKind,
   EngineStatus,
+  ExportProfileResponse,
   FillRequest,
   FillResponse,
   GetProfileResponse,
   GetSettingsResponse,
+  ImportItem,
   ListDocumentsResponse,
   LockedResponse,
   ProbeEngineResponse,
   ReadAnswersResponse,
+  ReadImportResponse,
   SaveAnswersResponse,
+  SaveProfileResponse,
   ScanResponse,
   Settings,
   SiteMappingsResponse,
@@ -31,7 +36,7 @@ import type {
   VaultStatus,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
-import { VAULT_WATCHED_KEYS } from "../background/storage-keys";
+import { DOCUMENTS_KEY, PROFILE_KEY, VAULT_WATCHED_KEYS } from "../background/storage-keys";
 import { ENGINE_LABELS, acceptsApiKey, endpointAfterSwitch, availableEngines, defaultSettings, isLocalEndpoint, isServerEngine, normalizeSettings } from "../lib/settings";
 import {
   CAPTURE_INTRO,
@@ -41,6 +46,7 @@ import {
   READING_STATUS,
   answerRows,
   captureSummary,
+  fillEmptyText,
   plannedValues,
   writtenAfterFill,
   readAnswersErrorText,
@@ -85,7 +91,31 @@ import { SITES_EMPTY, SITES_INTRO, forgottenText, siteRows } from "./sites-view"
 import { INITIAL_STATE, actionDisabled, begin, canStart, finish, profileClean, profileEdited, type Operation, type PanelState } from "./panel-state";
 import { addEntry, formSections, removeEntry, setValue } from "./profile-form";
 import { describeStatusShort, effectiveStatus, shouldProbe, statusView, type BannerView, type DownloadState } from "./status-view";
+import { CHANGED_ELSEWHERE, conflictText, followStoredProfile } from "./profile-sync";
 import { describesPlan, summaryView, type SummaryState } from "./summary-view";
+import {
+  EXPORTING,
+  EXPORT_INTRO,
+  IMPORTING,
+  IMPORT_ACCEPT,
+  IMPORT_INTRO,
+  IMPORT_PASSPHRASE_HINT,
+  READING_FILE,
+  exportDoneText,
+  exportErrorField,
+  exportFormView,
+  exportProblem,
+  importButtonText,
+  importErrorPlace,
+  importFileProblem,
+  importGroups,
+  importSummary,
+  appliedStatus,
+  nothingToImportText,
+  protectByDefault,
+  unsavedText,
+  busyImportText,
+} from "./transfer-view";
 import {
   AUTO_LOCK_HINT,
   DISABLE_HINT,
@@ -134,7 +164,30 @@ const el = {
   formSummary: byId<HTMLDetailsElement>("form-summary"),
   planOutput: byId<HTMLDivElement>("plan-output"),
   profileForm: byId<HTMLDivElement>("profile-form"),
+  transfer: byId<HTMLDivElement>("transfer"),
+  transferActions: byId<HTMLDivElement>("transfer-actions"),
+  exportButton: byId<HTMLButtonElement>("export-button"),
+  importButton: byId<HTMLButtonElement>("import-button"),
+  importFileInput: byId<HTMLInputElement>("import-file-input"),
+  exportForm: byId<HTMLFormElement>("export-form"),
+  exportIntro: byId<HTMLParagraphElement>("export-intro"),
+  exportDocuments: byId<HTMLInputElement>("export-documents"),
+  exportProtect: byId<HTMLInputElement>("export-protect"),
+  exportPassphraseFields: byId<HTMLDivElement>("export-passphrase-fields"),
+  exportPassphrase: byId<HTMLInputElement>("export-passphrase"),
+  exportAgain: byId<HTMLInputElement>("export-again"),
+  exportError: byId<HTMLParagraphElement>("export-error"),
+  exportWarning: byId<HTMLParagraphElement>("export-warning"),
+  exportCancel: byId<HTMLButtonElement>("export-cancel"),
+  importPassphraseForm: byId<HTMLFormElement>("import-passphrase-form"),
+  importPassphraseHint: byId<HTMLParagraphElement>("import-passphrase-hint"),
+  importPassphrase: byId<HTMLInputElement>("import-passphrase"),
+  importError: byId<HTMLParagraphElement>("import-error"),
+  importPassphraseCancel: byId<HTMLButtonElement>("import-passphrase-cancel"),
+  transferStatus: byId<HTMLParagraphElement>("transfer-status"),
+  importReview: byId<HTMLDivElement>("import-review"),
   saveProfileButton: byId<HTMLButtonElement>("save-profile-button"),
+  loadSavedProfileButton: byId<HTMLButtonElement>("load-saved-profile-button"),
   profileStatus: byId<HTMLParagraphElement>("profile-status"),
   documentsIntro: byId<HTMLParagraphElement>("documents-intro"),
   documentList: byId<HTMLDivElement>("document-list"),
@@ -204,6 +257,19 @@ const hasBuiltIn = platform.builtInModel !== undefined;
 let settings: Settings;
 let status: EngineStatus | null = null;
 let profile: Profile;
+/**
+ * The profile the editor started from: as last loaded or saved. A save
+ * sends it, so only what the user changed from it is laid onto the stored
+ * profile, and a change made elsewhere meanwhile is kept.
+ */
+let profileBase: Profile;
+
+/** The profile as stored, on screen: the editor's content and its base, with no edits pending. */
+function adoptProfile(stored: Profile): void {
+  profile = stored;
+  profileBase = stored;
+  endConflict();
+}
 let documents: StoredDocument[] = [];
 /** The last successful scan, kept so checkbox toggles can recompute the fill set. */
 let scan: Extract<ScanResponse, { ok: true }> | null = null;
@@ -213,6 +279,10 @@ let capture: Extract<ReadAnswersResponse, { ok: true }> | null = null;
 let filledRefs = new Set<string>();
 /** What the fill wrote where the user edited the value in review, as read back from the page. */
 let writtenValues = new Map<string, string>();
+/** The import on review: the background's proposal, kept only while it shows (it holds profile values and document bytes). */
+let importReview: Extract<ReadImportResponse, { ok: true }> | null = null;
+/** The picked file while its passphrase is asked for; dropped once it is read, cancelled, or locked away. */
+let importFile: { text: string; name: string } | null = null;
 /** The guard state (one operation at a time; unsaved editor changes); the decisions are in panel-state.ts. */
 let state: PanelState = INITIAL_STATE;
 /** Whether the stored profile and documents are encrypted, and whether they are open. */
@@ -283,6 +353,7 @@ function setBusy(flag: boolean): void {
   el.scanButton.disabled = flag;
   el.saveAnswersButton.disabled = flag;
   el.saveProfileButton.disabled = flag;
+  el.loadSavedProfileButton.disabled = flag;
   for (const button of el.planOutput.querySelectorAll<HTMLButtonElement>("button")) {
     button.disabled = actionDisabled(state, button.dataset.idle === "true");
   }
@@ -293,6 +364,16 @@ function setBusy(flag: boolean): void {
   // The editor too: an edit made while a save is in flight would be overwritten by what the save stores.
   for (const control of el.profileForm.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>("input, textarea, button")) {
     control.disabled = flag;
+  }
+  // Backup and import: one at a time, and none while anything else runs.
+  for (const control of el.transfer.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")) {
+    control.disabled = flag;
+  }
+  for (const box of el.importReview.querySelectorAll<HTMLInputElement>("input")) {
+    box.disabled = flag;
+  }
+  for (const button of el.importReview.querySelectorAll<HTMLButtonElement>("button")) {
+    button.disabled = actionDisabled(state, button.dataset.idle === "true");
   }
   // Encryption: one request at a time, and none while a scan or a save runs.
   for (const root of [el.unlockView, el.encryptionCard]) {
@@ -318,8 +399,13 @@ for (const tab of el.tabs) {
 
 /** The user chose a view: the tab shows it chosen, and the view or, while locked, the unlock view shows. */
 function showView(viewId: ViewId): void {
+  const switched = viewId !== requestedView;
   requestedView = viewId;
   paintView();
+  if (switched) {
+    // The views share one scroller: a new view starts at its top, not where the last one was left.
+    document.querySelector("main")?.scrollTo({ top: 0 });
+  }
   if (viewId === "settings-view") {
     // A fill since the last look may have remembered a site.
     void loadSites();
@@ -334,7 +420,8 @@ function paintView(): void {
   for (const section of document.querySelectorAll<HTMLElement>("main > section")) {
     section.hidden = section.id !== visible;
   }
-  el.profileFooter.hidden = visible !== "profile-view";
+  // The import review stands in for the editor, and its Import is the view's one primary action.
+  el.profileFooter.hidden = visible !== "profile-view" || importReview !== null;
   if (visible !== "fill-view") {
     clearPageHighlight();
   }
@@ -480,9 +567,6 @@ async function runScan(): Promise<void> {
   scan = null;
   filledRefs = new Set();
   writtenValues = new Map();
-  // Saving answers is the step after a scan: the button appears once the
-  // extension has read this page, and goes away while it reads it again.
-  el.saveAnswersButton.hidden = true;
   setBusy(true);
   setRunStatus("Scanning…");
   renderEmpty(true);
@@ -530,7 +614,6 @@ async function runScan(): Promise<void> {
     return;
   }
   scan = response;
-  el.saveAnswersButton.hidden = false;
   setRunStatus(scanSummary(response));
   renderPlan(response);
   if (describedTab !== null && !describesPlan(response.tabId, describedTab)) {
@@ -651,11 +734,21 @@ function renderEmpty(working: boolean): void {
   const empty = el.planOutput.querySelector(".plan-empty");
   if (empty) {
     empty.classList.toggle("working", working);
+    paintEmptyText();
     return;
   }
   // The empty-state markup is authored in index.html; restore it by cloning the template kept at load.
   el.planOutput.replaceChildren(emptyTemplate.cloneNode(true));
   el.planOutput.querySelector(".plan-empty")!.classList.toggle("working", working);
+  paintEmptyText();
+}
+
+/** The empty state's sentence: how to start while nothing is stored, a scan once something is. */
+function paintEmptyText(): void {
+  const text = el.planOutput.querySelector(".plan-empty p");
+  if (text) {
+    text.textContent = fillEmptyText(!isProfileEmpty(profile) || documents.length > 0);
+  }
 }
 
 const emptyTemplate = el.planOutput.querySelector(".plan-empty")!.cloneNode(true);
@@ -1312,10 +1405,12 @@ async function runReadAnswers(): Promise<void> {
     setRunStatus(readAnswersErrorText(response), "error");
     return;
   }
-  // The side panel outlives a tab switch: what was read must be the page that was scanned.
-  if (!scan || !describesPlan(scan.tabId, response.tabId)) {
+  // No scan is needed: a form filled by hand can start a profile. But the
+  // side panel outlives a tab switch, and with a scan on screen what was
+  // read must be that page, since its plan said which values were the
+  // extension's own; the scan goes, and the next read stands on its own.
+  if (scan && !describesPlan(scan.tabId, response.tabId)) {
     scan = null;
-    el.saveAnswersButton.hidden = true;
     setRunStatus(DIFFERENT_PAGE, "error");
     renderEmpty(false);
     return;
@@ -1457,7 +1552,7 @@ async function runSaveAnswers(): Promise<void> {
   }
   if (response) {
     // What was stored is the profile now, whatever the view did meanwhile; the editor had no unsaved changes (see runReadAnswers).
-    profile = normalizeProfile(response.profile);
+    adoptProfile(normalizeProfile(response.profile));
     renderProfile();
     renderOffer();
   }
@@ -1571,9 +1666,11 @@ async function saveProfile(): Promise<void> {
   }
   setBusy(true);
   const sent = protectedGen;
-  let response: GetProfileResponse | LockedResponse | undefined;
+  const edited = profile;
+  const base = profileBase;
+  let response: SaveProfileResponse | LockedResponse | undefined;
   try {
-    response = (await writingProfile(platform.sendMessage({ type: "save-profile", profile }))) as GetProfileResponse | LockedResponse | undefined;
+    response = (await writingProfile(platform.sendMessage({ type: "save-profile", profile: edited, base }))) as SaveProfileResponse | LockedResponse | undefined;
   } catch {
     response = undefined;
   } finally {
@@ -1593,11 +1690,646 @@ async function saveProfile(): Promise<void> {
     showStatus(el.profileStatus, "Couldn’t save. Reload the extension and try again.", "error");
     return;
   }
-  profile = response.profile;
+  if ("conflict" in response) {
+    // Nothing was written. The edits, laid onto what is stored now (the user's
+    // side where both changed), become the editor's content, based on what is
+    // stored: a second save keeps the user's version, and nothing else of theirs is lost.
+    const stored = normalizeProfile(response.profile);
+    profile = mergeProfileEdits(base, profile, stored).profile;
+    profileBase = stored;
+    renderProfile();
+    renderOffer();
+    el.profileFooter.classList.add("conflict");
+    el.loadSavedProfileButton.hidden = false;
+    showStatus(el.profileStatus, conflictText(response.parts), "error");
+    focusStatus(el.profileStatus);
+    return;
+  }
+  adoptProfile(normalizeProfile(response.profile));
   state = profileClean(state);
   renderProfile();
   renderOffer();
   showStatus(el.profileStatus, "Profile saved.", "ok");
+}
+
+/** The conflict's way out and its long line go once the editor is saved, reloaded, or dropped. */
+function endConflict(): void {
+  el.profileFooter.classList.remove("conflict");
+  el.loadSavedProfileButton.hidden = true;
+}
+
+el.loadSavedProfileButton.addEventListener("click", () => void loadSavedProfile());
+
+/** Drops the edits for the profile as stored now (read again: another window may have saved since the conflict). */
+async function loadSavedProfile(): Promise<void> {
+  if (state.busy) {
+    return;
+  }
+  setBusy(true);
+  const sent = protectedGen;
+  let response: GetProfileResponse | LockedResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "get-profile" })) as GetProfileResponse | LockedResponse | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    setBusy(false);
+  }
+  if (isLocked(response)) {
+    // The edits stay, as on any lock; the unlock brings the stored profile back beside them.
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    return;
+  }
+  if (!response) {
+    showStatus(el.profileStatus, "Couldn’t load the saved profile. Reload the extension and try again.", "error");
+    focusStatus(el.profileStatus);
+    return;
+  }
+  adoptProfile(normalizeProfile(response.profile));
+  state = profileClean(state);
+  renderProfile();
+  renderOffer();
+  el.profileStatus.hidden = true;
+  el.saveProfileButton.focus();
+}
+
+// ---- Following writes made elsewhere --------------------------------------------------
+
+/** A documents reload waiting for an edit in the list (a description being typed) to finish. */
+let documentsStale = false;
+
+platform.onStorageChanged([PROFILE_KEY, DOCUMENTS_KEY], (changes) => {
+  if (!booted || vaultState === "locked") {
+    // Boot reads both; while locked nothing protected is shown, and the unlock reads both.
+    return;
+  }
+  if (changes.some((change) => change.key === PROFILE_KEY)) {
+    void followProfile();
+  }
+  if (changes.some((change) => change.key === DOCUMENTS_KEY)) {
+    void followDocuments();
+  }
+});
+
+/**
+ * The stored profile changed: another panel, an import, Save answers, or
+ * this panel's own write. A clean editor shows it; a dirty one keeps its
+ * edits and says so, since the save lays them onto it (see profile-sync.ts).
+ */
+async function followProfile(): Promise<void> {
+  const sent = protectedGen;
+  const writesAtSend = { sent: profileWrites, pending: profileWritesPending };
+  const response = (await platform.sendMessage({ type: "get-profile" }).catch(() => undefined)) as GetProfileResponse | LockedResponse | undefined;
+  if (!response || isLocked(response) || !answerApplies(sent, protectedGen, vaultState)) {
+    // A lock is the vault watcher's to follow.
+    return;
+  }
+  if (!reloadOwnsProfile(writesAtSend, { sent: profileWrites, pending: profileWritesPending })) {
+    // A write of this panel's own answers for the profile itself; this read may predate it.
+    return;
+  }
+  const stored = normalizeProfile(response.profile);
+  switch (followStoredProfile(profileBase, stored, state.profileDirty)) {
+    case "none":
+      return;
+    case "reload":
+      adoptProfile(stored);
+      state = profileClean(state);
+      renderProfile();
+      renderOffer();
+      return;
+    case "note":
+      showStatus(el.profileStatus, CHANGED_ELSEWHERE);
+      return;
+  }
+}
+
+/** The stored documents changed: shown again, unless what is shown is the same, or a description is being typed. */
+async function followDocuments(): Promise<void> {
+  if (el.documentList.contains(document.activeElement)) {
+    documentsStale = true;
+    return;
+  }
+  documentsStale = false;
+  const sent = protectedGen;
+  const response = (await platform.sendMessage({ type: "list-documents" }).catch(() => undefined)) as ListDocumentsResponse | LockedResponse | undefined;
+  if (!response || isLocked(response) || !answerApplies(sent, protectedGen, vaultState)) {
+    return;
+  }
+  const next = normalizeDocuments(response.documents);
+  if (JSON.stringify(next) === JSON.stringify(documents)) {
+    return;
+  }
+  documents = next;
+  renderDocuments();
+  renderOffer();
+}
+
+el.documentList.addEventListener("focusout", (event) => {
+  // Once focus leaves the list, the edit has been committed (change fires first): follow what changed meanwhile.
+  if (documentsStale && !el.documentList.contains(event.relatedTarget as Node | null)) {
+    void followDocuments();
+  }
+});
+
+// ---- Backup and import --------------------------------------------------------------
+
+el.exportIntro.textContent = EXPORT_INTRO;
+el.importPassphraseHint.textContent = IMPORT_PASSPHRASE_HINT;
+el.importFileInput.accept = IMPORT_ACCEPT;
+
+const EXPORT_FORM: PassphraseForm = { error: el.exportError, fields: { passphrase: el.exportPassphrase, again: el.exportAgain } };
+const IMPORT_FORM: PassphraseForm = { error: el.importError, fields: { passphrase: el.importPassphrase } };
+for (const form of [EXPORT_FORM, IMPORT_FORM]) {
+  for (const input of Object.values(form.fields)) {
+    input.addEventListener("input", () => clearFieldError(form));
+  }
+}
+
+el.exportButton.addEventListener("click", () => (el.exportForm.hidden ? openExport() : closeExport()));
+el.exportCancel.addEventListener("click", () => {
+  closeExport();
+  el.exportButton.focus();
+});
+el.exportDocuments.addEventListener("change", renderExportForm);
+el.exportProtect.addEventListener("change", renderExportForm);
+el.exportForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void runExport();
+});
+el.importButton.addEventListener("click", () => chooseImport());
+el.importFileInput.addEventListener("change", () => {
+  const [file] = el.importFileInput.files ?? [];
+  // Reset first, so picking the same file again fires change.
+  el.importFileInput.value = "";
+  if (file) {
+    void readImportFile(file);
+  }
+});
+el.importPassphraseForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (el.importPassphrase.value === "") {
+    showFieldError(IMPORT_FORM, "passphrase", ENTER_PASSPHRASE);
+    return;
+  }
+  void runReadImport(el.importPassphrase.value);
+});
+el.importPassphraseCancel.addEventListener("click", () => {
+  dropImportFile();
+  el.importButton.focus();
+});
+// Escape is each card's Cancel (focus back to the button that opened it), and does nothing while Cancel can't be pressed.
+for (const [form, cancel] of [
+  [el.exportForm, el.exportCancel],
+  [el.importPassphraseForm, el.importPassphraseCancel],
+] as const) {
+  form.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.isComposing && !cancel.disabled) {
+      event.preventDefault();
+      cancel.click();
+    }
+  });
+}
+
+function clearPassphrases(form: PassphraseForm): void {
+  for (const input of Object.values(form.fields)) {
+    input.value = "";
+  }
+  clearFieldError(form);
+}
+
+/** Starts a transfer, or says on the transfer line why it waits (unsaved editor changes); a busy click is ignored. */
+function startTransfer(operation: "export" | "read-import" | "apply-import"): boolean {
+  const verdict = canStart(state, operation);
+  if (verdict.ok) {
+    return true;
+  }
+  if (verdict.reason === "profile-unsaved") {
+    showStatus(el.transferStatus, unsavedText(operation), "error");
+    focusStatus(el.transferStatus);
+  }
+  return false;
+}
+
+/** The export form, fresh: documents off, protection on when the profile is encrypted, no passphrase. */
+function openExport(): void {
+  dropImportFile();
+  el.transferStatus.hidden = true;
+  el.exportDocuments.checked = false;
+  el.exportProtect.checked = protectByDefault(vaultState);
+  clearPassphrases(EXPORT_FORM);
+  el.exportForm.hidden = false;
+  el.exportButton.setAttribute("aria-expanded", "true");
+  renderExportForm();
+  el.exportDocuments.focus();
+}
+
+function closeExport(): void {
+  clearPassphrases(EXPORT_FORM);
+  el.exportForm.hidden = true;
+  el.exportButton.setAttribute("aria-expanded", "false");
+}
+
+function renderExportForm(): void {
+  const view = exportFormView({ protect: el.exportProtect.checked, includeDocuments: el.exportDocuments.checked });
+  el.exportPassphraseFields.hidden = !view.showPassphrase;
+  el.exportWarning.hidden = view.warning === null;
+  el.exportWarning.textContent = view.warning ?? "";
+  if (!view.showPassphrase) {
+    clearPassphrases(EXPORT_FORM);
+  }
+}
+
+/** Saves the file through the page's own download: a Blob and an <a download>, so no downloads permission is needed. */
+function saveFile(name: string, content: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // The browser has taken the file long before this.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function runExport(): Promise<void> {
+  const protect = el.exportProtect.checked;
+  const passphrase = el.exportPassphrase.value;
+  const problem = exportProblem(protect, passphrase, el.exportAgain.value);
+  if (problem) {
+    showFieldError(EXPORT_FORM, problem.field, problem.message);
+    return;
+  }
+  if (!startTransfer("export")) {
+    return;
+  }
+  const includeDocuments = el.exportDocuments.checked;
+  // Emptied as it is sent: the passphrase is kept nowhere, not even in its field.
+  clearPassphrases(EXPORT_FORM);
+  setBusy(true);
+  showStatus(el.transferStatus, EXPORTING);
+  const sent = protectedGen;
+  let response: ExportProfileResponse | LockedResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "export-profile", includeDocuments, ...(protect ? { passphrase } : {}) })) as ExportProfileResponse | LockedResponse | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    setBusy(false);
+  }
+  if (isLocked(response)) {
+    meetLock(sent);
+    // Only while still locked: another panel may have erased or unlocked since this was sent.
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    }
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this file is of data no longer on screen.
+    return;
+  }
+  if (!response) {
+    showStatus(el.transferStatus, NO_BACKGROUND, "error");
+    focusStatus(el.transferStatus);
+    return;
+  }
+  if (!response.ok) {
+    const field = exportErrorField(response.error);
+    if (field) {
+      el.transferStatus.hidden = true;
+      showFieldError(EXPORT_FORM, field, response.message);
+    } else {
+      showStatus(el.transferStatus, response.message, "error");
+      focusStatus(el.transferStatus);
+    }
+    return;
+  }
+  saveFile(response.fileName, response.text);
+  closeExport();
+  // A document left out is worth the warning color: the file is not the whole backup it was asked for.
+  showStatus(el.transferStatus, exportDoneText(response.fileName, protect, response.leftOut ?? 0), (response.leftOut ?? 0) > 0 ? "error" : "ok");
+  el.exportButton.focus();
+}
+
+function chooseImport(): void {
+  closeExport();
+  dropImportFile();
+  el.transferStatus.hidden = true;
+  // Said before the picker opens, not after a file was chosen for nothing.
+  if (startTransfer("read-import")) {
+    el.importFileInput.click();
+  }
+}
+
+async function readImportFile(file: File): Promise<void> {
+  const problem = importFileProblem(file.size);
+  if (problem) {
+    showStatus(el.transferStatus, problem, "error");
+    focusStatus(el.transferStatus);
+    return;
+  }
+  let content: string;
+  try {
+    content = await file.text();
+  } catch (error) {
+    showStatus(el.transferStatus, `Couldn’t read the file (${error instanceof Error ? error.message : String(error)}).`, "error");
+    focusStatus(el.transferStatus);
+    return;
+  }
+  importFile = { text: content, name: file.name };
+  await runReadImport(undefined);
+}
+
+function openImportPassphrase(): void {
+  el.importPassphraseForm.hidden = false;
+  clearFieldError(IMPORT_FORM);
+  el.importPassphrase.focus();
+  // The whole card, Open included, not only the field.
+  el.importPassphraseForm.scrollIntoView({ block: "nearest" });
+}
+
+/** Forgets the picked file and any passphrase typed for it. */
+function dropImportFile(): void {
+  importFile = null;
+  clearPassphrases(IMPORT_FORM);
+  el.importPassphraseForm.hidden = true;
+}
+
+/** Sends the picked file for review; a protected backup asks for its passphrase first. Nothing is written. */
+async function runReadImport(passphrase: string | undefined): Promise<void> {
+  const file = importFile;
+  if (!file) {
+    return;
+  }
+  const verdict = canStart(state, "read-import");
+  if (!verdict.ok) {
+    const asked = !el.importPassphraseForm.hidden;
+    if (verdict.reason === "busy" && asked) {
+      // Another task is running: the card, the file, and the passphrase stay for a second Open.
+      showStatus(el.transferStatus, busyImportText(true), "error");
+      return;
+    }
+    // The editor took changes while the file was picked or read (or a task was running and there is no card to
+    // press again): the file's text, and any passphrase typed for it, go now rather than wait in memory.
+    dropImportFile();
+    showStatus(el.transferStatus, verdict.reason === "busy" ? busyImportText(false) : unsavedText("read-import"), "error");
+    focusStatus(el.transferStatus);
+    return;
+  }
+  // Emptied as it is sent: the passphrase is kept nowhere.
+  el.importPassphrase.value = "";
+  setBusy(true);
+  showStatus(el.transferStatus, READING_FILE);
+  const sent = protectedGen;
+  let response: ReadImportResponse | LockedResponse | undefined;
+  try {
+    response = (await platform.sendMessage({ type: "read-import", text: file.text, fileName: file.name, ...(passphrase !== undefined ? { passphrase } : {}) })) as
+      | ReadImportResponse
+      | LockedResponse
+      | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    setBusy(false);
+  }
+  if (isLocked(response)) {
+    meetLock(sent);
+    // Only while still locked: another panel may have erased or unlocked since this was sent.
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    }
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState) || importFile !== file) {
+    // Locked or erased meanwhile, or the user moved on: this proposal is about a profile no longer on screen.
+    return;
+  }
+  if (!response) {
+    dropImportFile();
+    showStatus(el.transferStatus, NO_BACKGROUND, "error");
+    focusStatus(el.transferStatus);
+    return;
+  }
+  if (!response.ok) {
+    switch (importErrorPlace(response.error)) {
+      case "ask":
+        el.transferStatus.hidden = true;
+        openImportPassphrase();
+        return;
+      case "passphrase":
+        el.transferStatus.hidden = true;
+        openImportPassphrase();
+        showFieldError(IMPORT_FORM, "passphrase", response.message);
+        el.importPassphraseForm.scrollIntoView({ block: "nearest" });
+        return;
+      case "status":
+        dropImportFile();
+        showStatus(el.transferStatus, response.message, "error");
+        focusStatus(el.transferStatus);
+        return;
+    }
+  }
+  // The proposal carries what it needs; the file and its passphrase go.
+  dropImportFile();
+  if (response.items.length === 0) {
+    showStatus(el.transferStatus, nothingToImportText(response.refused, response.tooLong, response.empty));
+    focusStatus(el.transferStatus);
+    return;
+  }
+  importReview = response;
+  showStatus(el.transferStatus, importSummary(response.source, response.items, response.refused, response.tooLong));
+  renderImportReview();
+  el.importReview.querySelector<HTMLInputElement>("input[type=checkbox]")?.focus();
+}
+
+/** The review in place of the editor, Save answers' style: ticked rows grouped by section, "add" or "change", and Import. */
+function renderImportReview(): void {
+  const review = importReview;
+  el.importReview.hidden = review === null;
+  el.profileForm.hidden = review !== null;
+  el.transferActions.hidden = review !== null;
+  paintView();
+  el.importReview.replaceChildren();
+  if (!review) {
+    return;
+  }
+  const intro = document.createElement("p");
+  intro.className = "plan-intro";
+  intro.textContent = IMPORT_INTRO;
+  el.importReview.append(intro);
+  for (const group of importGroups(review.items)) {
+    const heading = document.createElement("h3");
+    heading.className = "import-group";
+    heading.textContent = group.label;
+    const list = document.createElement("div");
+    list.className = "plan-rows";
+    for (const row of group.rows) {
+      const label = document.createElement("label");
+      label.className = "plan-row answer-row import-row";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = true;
+      checkbox.dataset.importId = row.id;
+      checkbox.addEventListener("change", updateImportButton);
+      const name = document.createElement("span");
+      name.className = "plan-label";
+      name.textContent = row.label;
+      name.title = row.label;
+      // One line or more, each cut short on its own, each titled with its whole text.
+      const value = document.createElement("span");
+      value.className = "plan-value";
+      const line = (className: string, text: string, title: string, tag: "span" | "del" = "span") => {
+        const element = document.createElement(tag);
+        element.className = `import-line ${className}`.trim();
+        element.textContent = text;
+        element.title = title;
+        value.append(element);
+      };
+      if (row.current !== undefined) {
+        // A change: what is stored now, struck, on its own line above what would replace it.
+        line("import-was", row.current, `Now: ${row.current}`, "del");
+      }
+      line("", row.value, row.current !== undefined ? `Imported: ${row.full}` : row.full);
+      if (row.note !== undefined) {
+        line("import-note", row.note, row.note);
+      }
+      const tag = document.createElement("span");
+      tag.className = "plan-tag";
+      tag.textContent = row.tag;
+      label.append(checkbox, name, value, tag);
+      list.append(label);
+    }
+    el.importReview.append(heading, list);
+  }
+  const actions = document.createElement("div");
+  actions.className = "plan-actions";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "plan-back";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => {
+    leaveImport();
+    el.transferStatus.hidden = true;
+    el.importButton.focus();
+  });
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "primary";
+  confirm.id = "import-confirm";
+  confirm.addEventListener("click", () => void runApplyImport());
+  actions.append(cancel, confirm);
+  el.importReview.append(actions);
+  updateImportButton();
+}
+
+/** The ticked items, in the proposal's order. */
+function chosenImportItems(): ImportItem[] {
+  if (!importReview) {
+    return [];
+  }
+  const ticked = new Set<string>();
+  for (const box of el.importReview.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-import-id]")) {
+    if (box.checked) {
+      ticked.add(box.dataset.importId!);
+    }
+  }
+  return importReview.items.filter((item) => ticked.has(item.id));
+}
+
+function updateImportButton(): void {
+  const button = document.getElementById("import-confirm") as HTMLButtonElement | null;
+  if (!button) {
+    return;
+  }
+  const count = chosenImportItems().length;
+  button.textContent = importButtonText(count);
+  button.dataset.idle = String(count === 0);
+  button.disabled = actionDisabled(state, count === 0);
+}
+
+/** Drops the review and shows the editor again; nothing was written. */
+function leaveImport(): void {
+  importReview = null;
+  renderImportReview();
+}
+
+/** Forgets everything the transfer holds: the forms, any passphrase typed, the picked file, the review, and its status line. */
+function resetTransfer(): void {
+  closeExport();
+  dropImportFile();
+  leaveImport();
+  el.transferStatus.hidden = true;
+}
+
+async function runApplyImport(): Promise<void> {
+  const review = importReview;
+  const chosen = chosenImportItems();
+  // Checked again here, not only at the read: the editor may have been left with changes before the review opened.
+  if (!review || chosen.length === 0 || !startTransfer("apply-import")) {
+    return;
+  }
+  const button = document.getElementById("import-confirm") as HTMLButtonElement | null;
+  if (button) {
+    button.textContent = IMPORTING;
+  }
+  setBusy(true);
+  const sent = protectedGen;
+  let response: ApplyImportResponse | LockedResponse | undefined;
+  try {
+    response = (await writingProfile(platform.sendMessage({ type: "apply-import", chosen }))) as ApplyImportResponse | LockedResponse | undefined;
+  } catch {
+    response = undefined;
+  } finally {
+    setBusy(false);
+  }
+  if (isLocked(response)) {
+    meetLock(sent);
+    // Only while still locked: another panel may have erased or unlocked since this was sent.
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
+    }
+    return;
+  }
+  if (response?.ok && response.lockedAfterProfile) {
+    // The profile was merged, then the extension locked: meet the lock (which
+    // drops the review), say what landed, and let the unlock read it back.
+    meetLock(sent);
+    if (vaultState === "locked") {
+      showStatus(el.transferStatus, appliedStatus(response).text, "error");
+    }
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState) || importReview !== review) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
+    return;
+  }
+  if (!response || !response.ok) {
+    showStatus(el.transferStatus, response ? response.message : "Couldn’t import. Reload the extension and try again.", "error");
+    updateImportButton();
+    focusStatus(el.transferStatus);
+    return;
+  }
+  // What was stored is the profile now; the editor had no unsaved changes (checked at the read and here).
+  adoptProfile(normalizeProfile(response.profile));
+  state = profileClean(state);
+  renderProfile();
+  if (response.documents) {
+    // Absent when the stored list could not be read back: what is shown stays.
+    documents = normalizeDocuments(response.documents);
+    renderDocuments();
+  }
+  // Whatever the documents did, the profile changed: the encryption offer and the fill view's empty sentence follow it.
+  renderOffer();
+  leaveImport();
+  const status = appliedStatus(response);
+  showStatus(el.transferStatus, status.text, status.tone);
+  focusStatus(el.transferStatus);
 }
 
 // ---- Documents view -----------------------------------------------------------------
@@ -2172,15 +2904,16 @@ function forgetProtected(): void {
   describeSeq++;
   describedTab = null;
   renderSummary({ kind: "idle" });
-  el.saveAnswersButton.hidden = true;
   setRunStatus(null);
-  renderEmpty(false);
+  // A review holds profile values and document bytes, a picked file and its passphrase too: none outlives the lock.
+  resetTransfer();
   documents = [];
   renderDocuments();
   if (!state.profileDirty) {
-    profile = normalizeProfile(undefined);
+    adoptProfile(normalizeProfile(undefined));
     renderProfile();
   }
+  renderEmpty(false);
   renderSitesLocked();
 }
 
@@ -2206,7 +2939,7 @@ async function reloadProtected(): Promise<void> {
   // A profile write sent before or during this read answers for the profile itself; this read may predate it.
   const profileCurrent = reloadOwnsProfile(writesAtSend, { sent: profileWrites, pending: profileWritesPending });
   if (profileResponse && profileCurrent && !state.profileDirty) {
-    profile = normalizeProfile(profileResponse.profile);
+    adoptProfile(normalizeProfile(profileResponse.profile));
     state = profileClean(state);
     renderProfile();
   }
@@ -2233,6 +2966,8 @@ function renderEncryption(): void {
 }
 
 function renderOffer(): void {
+  // Whatever changed whether anything is stored changes how the fill view's empty state reads, too.
+  paintEmptyText();
   el.encryptionOffer.hidden = !offerEncryption({ state: vaultState, hasData: !isProfileEmpty(profile) || documents.length > 0, dismissed: offerDismissed });
 }
 
@@ -2354,7 +3089,7 @@ function focusStatus(line: HTMLElement): void {
 
 /** The editor back to an empty, saved profile, unsaved changes and any "save again" note dropped. */
 function discardProfileEdits(): void {
-  profile = normalizeProfile(undefined);
+  adoptProfile(normalizeProfile(undefined));
   state = profileClean(state);
   renderProfile();
   el.profileStatus.hidden = true;
@@ -2622,7 +3357,7 @@ async function boot(): Promise<void> {
   vaultLocksAt = vaultResponse?.locksAt ?? null;
   vaultUnfinished = vaultResponse?.unfinished ?? null;
   vaultErasures = vaultResponse?.erasures ?? 0;
-  profile = normalizeProfile(isLocked(profileResponse) ? undefined : profileResponse?.profile);
+  adoptProfile(normalizeProfile(isLocked(profileResponse) ? undefined : profileResponse?.profile));
   state = profileClean(state);
   documents = normalizeDocuments(isLocked(documentsResponse) ? undefined : documentsResponse?.documents);
   summaryOpen = open !== false;

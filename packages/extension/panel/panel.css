@@ -599,8 +599,11 @@ button.primary:disabled {
   border-bottom: none;
 }
 
+/* A row carries muted text (its label, its tag), which on --surface-2 measures
+   4.46:1 in the light palette; the hover takes --bg instead, which keeps it
+   above 4.5:1 in both (4.81:1 light, 7.05:1 dark). */
 .plan-row:hover {
-  background: var(--surface-2);
+  background: var(--bg);
 }
 
 .plan-row input[type="checkbox"] {
@@ -636,6 +639,12 @@ button.primary:disabled {
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 3px 5px;
+}
+
+/* The tag column is as wide as its widest tag; each box hugs its own word, at the column's end. */
+.plan-tag {
+  justify-self: end;
+  white-space: nowrap;
 }
 
 /* An upload row with a choice: the select is the value, on a second line
@@ -994,6 +1003,72 @@ select.assign-key {
 .profile-footer .settings-status {
   flex: 1;
   margin: 0;
+}
+
+/* After a conflict the explanation is long: it takes the footer's width, the two buttons beneath it. */
+.profile-footer.conflict {
+  flex-wrap: wrap;
+}
+
+.profile-footer.conflict .settings-status {
+  flex-basis: 100%;
+}
+
+/* ---- Backup and import (profile view) ---- */
+
+.transfer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Two quiet actions at the top of the profile; each opens its own card beneath. */
+.transfer-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* A section's micro-label inside the import review, like the plan's lists. */
+.import-group {
+  margin: 0;
+  padding: 10px 14px 2px;
+  font: 500 10px/1.6 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.plan-rows + .import-group {
+  border-top: 1px solid var(--line);
+}
+
+/* An import row's value is one or more lines, each cut short on its own (the
+   row's title, and each line's, holds the whole): a change shows what is
+   stored now, struck and quiet, on the line above what would replace it; a
+   fill-in notes beneath, wrapping, the values it leaves alone. */
+.import-row .plan-value {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.import-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-was {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+/* A note is prose, not a value: it wraps rather than being cut short. */
+.import-line.import-note {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: normal;
 }
 
 /* ---- Documents ---- */

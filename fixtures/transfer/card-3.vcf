@@ -1,0 +1,16 @@
+BEGIN:VCARD
+VERSION:3.0
+N:Ashby;Rowan;Ellery;;
+FN:Rowan Ellery Ashby
+EMAIL;TYPE=INTERNET,HOME:rowan.home@example.com
+EMAIL;TYPE=INTERNET,WORK,PREF:rowan.ashby@example.com
+TEL;TYPE=CELL:+44 20 7946 0321
+ADR;TYPE=HOME:;Flat 2;27 Quillon Lane;London;Greater London;N1 9GU;United
+  Kingdom
+URL:https://www.linkedin.com/in/rowan-ashby
+URL:https://rowanashby.example
+BDAY:19870214
+ORG:Halden Cartography;Data Platform
+TITLE:Senior Data Engineer\, Maps
+NOTE:Met at the spring meetup\; likes maps.
+END:VCARD
