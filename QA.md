@@ -43,17 +43,18 @@
     - Profile writes happen under the profile lock; documents are stored as a metadata index under `documents` and bytes under `document:<id>`, capped at 10 MB each.
 
 4. **Encryption at rest**
-    - Every read and write of a protected record (the profile, the document index, each document's bytes, the remembered sites) goes through the background's Vault, never `getSetting` / `setSetting`; only settings, the orphan id list, the vault record, the migration marker, and the panel's UI preferences are stored in the clear.
+    - Every read and write of a protected record (the profile, the document index, each document's bytes, the remembered sites) goes through the background's Vault, never `getSetting` / `setSetting`; only settings, the orphan id list, the vault record, the migration marker, the erase count, and the panel's UI preferences are stored in the clear.
     - While encryption is on, no protected record is written in the clear: tests assert on the raw fake storage, and a new protected key is sealed by the migration (`PROTECTED_KEYS` or the `document:` prefix).
     - Records are sealed one by one with AES-GCM, a fresh IV per write, and the storage key as additional authenticated data; the data key is wrapped under PBKDF2-SHA256 (600,000 iterations in production; only tests pass fewer), and a wrong passphrase is told only by the unwrap failing.
     - The passphrase is never stored, logged, shown, or put in an error message; the data key lives only in `storage.session`, left at its default access level so content scripts cannot read it.
     - While locked, every protected request answers `{ locked: true }` before it asks a page, reads a value, or writes anything, and the panel shows the unlock view in place of Fill, Profile, and Documents; Settings stays reachable.
     - The auto-lock is checked on every protected read or write, and session access is serialized, so a lock cannot be undone by a read already under way.
-      An open panel asks for the status at `locksAt`, so it locks and forgets what it shows on time; a status check is never a use.
+      An open panel asks for the status at `locksAt`, so it locks on time and drops the protected data it shows, except unsaved profile edits, which stay hidden behind the unlock view until unlock or erase; a status check is never a use.
+      Every open panel follows a lock, unlock, turn-off, or erase made in another window, through storage change events that carry no value, and an answer sent before a lock or erase is never painted after it.
       With the panel closed the lock is lazy (the key stays in session memory past the idle time until the next use or until the browser closes), and the README and privacy policy say exactly that, never that the key is removed on time.
     - Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together; reads accept plain and sealed records alike.
       A migration that fails is tried once more, then answered as `unfinished` with its marker kept, and every protected request and status check finishes it first, so it is never left half done for good; the panel says it is not finished, never "on and unlocked".
-    - Erasing drops the profile editor's unsaved changes, so they cannot be saved back in the clear.
+    - Erasing drops the profile editor's unsaved changes in every open panel (the clear erase count tells an erase from a turn-off), so they cannot be saved back in the clear.
     - The auto-lock is only ever one of the offered choices; an invalid value becomes 15 minutes, never "never".
     - A passphrase error sits beside the field at fault (`aria-invalid`, `aria-describedby`), focus never falls to the page after a vault request, and a state change or a lock clears lines that describe what came before.
     - There is no recovery, the panel says so before the passphrase is set, and erasing needs a typed confirmation and keeps the settings.

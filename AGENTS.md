@@ -147,17 +147,21 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   `acceptsApiKey` decides which engines take one; normalization drops it for the others, and switching engines in the form clears it.
 - Encryption at rest is opt-in, and while it is on no protected record is ever written in the clear.
   Protected records are the profile (saved answers included), the document index, each document's bytes, and the remembered sites; every read and write of them goes through the background's Vault (`background/vault.ts`), never `getSetting` / `setSetting` directly.
-  Settings (the API key included), the document orphan list (ids only), the vault record, the migration marker, and the panel's UI preferences stay in the clear, so a locked extension still knows its engine and Settings works while locked.
+  Settings (the API key included), the document orphan list (ids only), the vault record, the migration marker, the erase count, and the panel's UI preferences stay in the clear, so a locked extension still knows its engine and Settings works while locked.
   Each record is sealed on its own (AES-GCM, a fresh 12-byte IV per write, its storage key as additional authenticated data) under a random data key; the data key is wrapped by a key PBKDF2-SHA256 derives from the passphrase (600,000 iterations, a 16-byte salt), and a wrong passphrase is told only by the unwrap failing.
   The passphrase is never stored, logged, or put in an error; it travels only in the panel's message to the background.
   The unlocked data key lives only in `storage.session` (memory, trusted contexts, cleared when the browser closes), with its last use; each protected read or write checks it against `Settings.autoLockMinutes` (one of 5, 15, 60, or 0 for never; anything else normalizes to 15, never to 0) and locks first when it has passed, and session access runs one at a time so a lock is never undone by a read already under way.
   The lock is lazy and there is no `alarms` permission: with the panel closed, the key stays in session memory past the idle time until the next use, which locks first, or until the browser closes; the docs say so and never promise more.
-  An open panel locks on time: every vault answer carries `locksAt` (from the last use, null when it cannot lock on time), and the panel asks `vault-status` just after it (and when it becomes visible again); the status check runs the expiry without counting as a use, and the panel forgets what it showed.
+  An open panel locks on time: every vault answer carries `locksAt` (from the last use, null when it cannot lock on time), and the panel asks `vault-status` just after it (and when it becomes visible again); the status check runs the expiry without counting as a use.
+  On a lock the panel drops the plan, the documents, and the remembered sites it showed, and the profile unless the editor holds unsaved edits; those stay hidden behind the unlock view until an unlock brings them back or an erase drops them.
+  Every open panel follows changes made elsewhere (another window, the background's lazy lock, a migration finishing): `Platform.onStorageChanged` reports which of the vault record, the marker, the erase count, the session key, and the settings changed (never a value), and the panel asks `vault-status`.
+  A state change the panel did not make reloads the protected data; an erase, told from a turn-off by `VaultStatus.erasures` going up, also drops unsaved profile edits in every panel, so none can save erased data back in the clear.
+  An answer to a protected request sent before a lock or an erase is dropped, never painted (`answerApplies`).
   The auto-lock changes only through `set-auto-lock`; `save-settings` keeps the stored value, so a panel holding an old copy cannot undo it.
   While locked, every request that reads or writes a protected record answers `{ locked: true }` before doing anything else: nothing is planned, filled, saved, or listed.
   Turning encryption on or off, changing the passphrase, and erasing run under the profile, document, and site locks together, so no save interleaves with them; reads accept a plain record and a sealed one alike.
   A marker in the clear names a migration while it runs; one that fails is tried once more, then answered `unfinished` with the marker kept, and one a restart cut short keeps it too: every protected request and status check finishes it first (`settle`), whenever the key is at hand.
-  There is no recovery: a forgotten passphrase leaves only "erase", which removes every protected record and the vault and keeps the settings.
+  There is no recovery: a forgotten passphrase leaves only "erase", which removes every protected record and the vault and keeps the settings (and the erase count).
 - Manifest changes go in `manifests/base.json` unless genuinely browser-specific.
 
 ## Profile
@@ -199,7 +203,7 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
 - Behavior changes require new or updated tests.
 - Exercise per-browser code through the `Platform` interface; don't mock `chrome.*` / `browser.*` inline.
 - Panel logic that decides what to show lives in pure modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`) with tests; `main.ts` only renders and wires.
-  `vault-view.ts` decides which view shows while locked (the unlock view in place of Fill, Profile, and Documents; Settings stays reachable), the Encryption section for each state, the passphrase checks and which field an error belongs beside, where focus goes after each request, when to ask for the status again, and the auto-lock choices.
+  `vault-view.ts` decides which view shows while locked (the unlock view in place of Fill, Profile, and Documents; Settings stays reachable), the Encryption section for each state, how the panel follows a vault change (`vaultEffects`) and whether an answer still applies (`answerApplies`), the passphrase checks and which field an error belongs beside, where focus goes after each request, when to ask for the status again, and the auto-lock choices.
   `panel-state.ts` decides which operation may start (one at a time; no answer read or save while the profile editor has unsaved changes) and when action buttons are disabled.
 
 ## Evals

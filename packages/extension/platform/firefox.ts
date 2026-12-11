@@ -1,5 +1,6 @@
 import { pageFrames } from "./frames";
-import type { ActiveTab, MessageHandler, Platform } from "./types";
+import { storageChangesOf } from "./storage-changes";
+import type { ActiveTab, MessageHandler, Platform, StorageChange } from "./types";
 
 export const platform: Platform = {
   name: "firefox",
@@ -42,6 +43,15 @@ export const platform: Platform = {
 
   async removeSessionValue(key: string): Promise<void> {
     await browser.storage.session.remove(key);
+  },
+
+  onStorageChanged(keys: readonly string[], handler: (changes: StorageChange[]) => void): void {
+    browser.storage.onChanged.addListener((changes, areaName) => {
+      const watched = storageChangesOf(changes, areaName, keys);
+      if (watched.length > 0) {
+        handler(watched);
+      }
+    });
   },
 
   sendMessage(message: unknown): Promise<unknown> {

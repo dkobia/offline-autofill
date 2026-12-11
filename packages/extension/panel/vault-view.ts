@@ -176,9 +176,50 @@ export function lockCheckDelay(status: Pick<VaultStatus, "state" | "locksAt">, n
   return Math.min(Math.max(status.locksAt - now, 0) + LOCK_CHECK_MARGIN_MS, MAX_TIMER_MS);
 }
 
-/** Erasing takes the profile editor's unsaved changes with it: saving them would write the erased data back, in the clear. */
-export function discardsUnsavedProfile(action: VaultAction): boolean {
-  return action === "reset";
+/** What the panel knows of the vault between answers. */
+export interface VaultSeen {
+  state: VaultState;
+  erasures: number;
+}
+
+/** What a vault change asks of the panel's copy of the protected data. */
+export interface VaultEffects {
+  /** Locked now, or erased: forget the plan, the documents, the sites, and the profile unless it holds unsaved edits. */
+  forget: boolean;
+  /** Load the profile (unless it holds unsaved edits) and the documents again. */
+  reload: boolean;
+  /** An erase: unsaved profile edits go first, or saving them would write the erased data back, in the clear. */
+  dropEdits: boolean;
+}
+
+/**
+ * How the panel follows a vault change. `own` is a change this panel asked
+ * for (its own turn-on or turn-off leaves the data as shown); any other
+ * change of state, from another window or the background, reloads. An erase
+ * is told from a turn-off by the erase count going up, whoever erased.
+ */
+export function vaultEffects(before: VaultSeen, after: VaultSeen, own: boolean): VaultEffects {
+  const dropEdits = after.erasures > before.erasures;
+  const locked = after.state === "locked";
+  return {
+    forget: (locked && before.state !== "locked") || dropEdits,
+    reload: !locked && (before.state === "locked" || dropEdits || (!own && before.state !== after.state)),
+    dropEdits,
+  };
+}
+
+/** Whether a stored change may be a vault change: any watched persistent key, or the unlocked key appearing or going (not each use's last-used write). */
+export function vaultChangeMatters(changes: readonly { area: "local" | "session"; change: "added" | "removed" | "changed" }[]): boolean {
+  return changes.some((change) => change.area === "local" || change.change !== "changed");
+}
+
+/**
+ * Whether the answer to a protected request still belongs on screen: no
+ * lock, erase, or reload of the protected data since it was sent (`sent`
+ * and `current` are the panel's generation then and now), and not locked now.
+ */
+export function answerApplies(sent: number, current: number, state: VaultState): boolean {
+  return sent === current && state !== "locked";
 }
 
 export interface AutoLockChoice {

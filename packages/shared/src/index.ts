@@ -68,7 +68,8 @@ export interface Settings {
   summary: boolean;
   /**
    * Minutes without a protected read or write after which an encrypted
-   * store locks itself; 0 never locks. Normalized to an integer, 0 to 1440.
+   * store locks itself: one of 5, 15, or 60, or 0 for never. Anything else
+   * normalizes to 15, never to 0.
    */
   autoLockMinutes: number;
 }
@@ -175,6 +176,8 @@ export interface VaultStatus {
   autoLockMinutes: number;
   /** A turn-on or turn-off that stopped partway and continues at the next use; null when none. */
   unfinished: VaultMigration | null;
+  /** How many times everything was erased: when it moves, an open panel drops unsaved edits of the erased data. */
+  erasures: number;
 }
 
 /**

@@ -5,7 +5,7 @@
 import { isEnvelope } from "@offline-autofill/core";
 import { describe, expect, it } from "vitest";
 import type { Platform } from "../platform/types";
-import { DOCUMENTS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, VAULT_KEY, VAULT_MIGRATION_KEY, VAULT_SESSION_KEY, documentDataKey } from "./storage-keys";
+import { DOCUMENTS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, VAULT_ERASURES_KEY, VAULT_KEY, VAULT_MIGRATION_KEY, VAULT_SESSION_KEY, documentDataKey } from "./storage-keys";
 import { VaultLocked, VaultRefused, createVaultStore, type Vault } from "./vault";
 
 const PASSPHRASE = "correct horse";
@@ -45,6 +45,7 @@ function fake(seed: Record<string, unknown> = {}): Fake {
     getSessionValue: async (key, fallback) => (session.has(key) ? (session.get(key) as never) : fallback),
     setSessionValue: async (key, value) => void session.set(key, value),
     removeSessionValue: async (key) => void session.delete(key),
+    onStorageChanged: unused,
     sendMessage: unused,
     sendTabMessage: unused,
     onMessage: unused,
@@ -226,11 +227,41 @@ describe("vault", () => {
     storage.set("document-orphans", ["orphan"]);
     await vault.enable(PASSPHRASE);
     await vault.lock();
+    expect((await vault.status()).erasures).toBe(0);
     await vault.reset();
-    expect([...storage.keys()]).toEqual([SETTINGS_KEY]);
+    // The count stays, in the clear, so every open panel can tell an erase from a turn-off.
+    expect([...storage.keys()].sort()).toEqual([SETTINGS_KEY, VAULT_ERASURES_KEY].sort());
+    expect(storage.get(VAULT_ERASURES_KEY)).toBe(1);
     expect(session.size).toBe(0);
-    expect(await vault.state()).toBe("off");
+    expect(await vault.status()).toEqual({ state: "off", locksAt: null, unfinished: null, erasures: 1 });
     await expect(vault.reset()).rejects.toBeInstanceOf(VaultRefused);
+    expect(storage.get(VAULT_ERASURES_KEY)).toBe(1);
+    // A second erase counts on from the first; a turn-off never counts.
+    await vault.enable(PASSPHRASE);
+    await vault.disable(PASSPHRASE);
+    expect((await vault.status()).erasures).toBe(1);
+    await vault.enable(PASSPHRASE);
+    await vault.lock();
+    await vault.reset();
+    expect((await vault.status()).erasures).toBe(2);
+  });
+
+  it("counts an erase before it removes anything, so one cut short still tells every panel to drop unsaved edits", async () => {
+    const { vault, storage } = seeded();
+    await vault.enable(PASSPHRASE);
+    await vault.lock();
+    const remove = storage.delete.bind(storage);
+    storage.delete = () => {
+      throw new Error("disk full");
+    };
+    await expect(vault.reset()).rejects.toThrow("disk full");
+    expect(storage.get(VAULT_ERASURES_KEY)).toBe(1);
+    expect(storage.has(PROFILE_KEY)).toBe(true);
+    // Still locked, and can be run again.
+    storage.delete = remove;
+    expect((await vault.status()).state).toBe("locked");
+    await vault.reset();
+    expect(await vault.status()).toEqual({ state: "off", locksAt: null, unfinished: null, erasures: 2 });
   });
 
   it("finishes a turn-on a restart cut short, once the key is at hand", async () => {
@@ -270,10 +301,10 @@ describe("vault", () => {
 
   it("reports when it will lock, and asking is not a use", async () => {
     const { vault, clock, autoLock } = seeded();
-    expect(await vault.status()).toEqual({ state: "off", locksAt: null, unfinished: null });
+    expect(await vault.status()).toEqual({ state: "off", locksAt: null, unfinished: null, erasures: 0 });
     const start = clock.now;
     await vault.enable(PASSPHRASE);
-    expect(await vault.status()).toEqual({ state: "unlocked", locksAt: start + 15 * MINUTE, unfinished: null });
+    expect(await vault.status()).toEqual({ state: "unlocked", locksAt: start + 15 * MINUTE, unfinished: null, erasures: 0 });
     clock.now += 10 * MINUTE;
     expect(await vault.status()).toMatchObject({ locksAt: start + 15 * MINUTE });
     await vault.read(PROFILE_KEY);
@@ -282,7 +313,7 @@ describe("vault", () => {
     expect(await vault.status()).toMatchObject({ state: "unlocked", locksAt: null });
     autoLock.minutes = 15;
     clock.now += 15 * MINUTE;
-    expect(await vault.status()).toEqual({ state: "locked", locksAt: null, unfinished: null });
+    expect(await vault.status()).toEqual({ state: "locked", locksAt: null, unfinished: null, erasures: 0 });
   });
 
   it("resumes a migration without counting it as a use, so a status check that resumes never keeps the vault open", async () => {

@@ -4,7 +4,9 @@ import {
   AUTO_LOCK_HINT,
   LOCK_CHECK_MARGIN_MS,
   autoLockChoices,
-  discardsUnsavedProfile,
+  answerApplies,
+  vaultChangeMatters,
+  vaultEffects,
   fieldAtFault,
   focusAfter,
   statusRetryDelay,
@@ -23,7 +25,7 @@ import {
 
 /** A status as the background answers it. */
 function status(state: VaultStatus["state"], more: Partial<VaultStatus> = {}): VaultStatus {
-  return { state, locksAt: null, autoLockMinutes: 15, unfinished: null, ...more };
+  return { state, locksAt: null, autoLockMinutes: 15, unfinished: null, erasures: 0, ...more };
 }
 
 describe("vault view", () => {
@@ -84,11 +86,39 @@ describe("vault view", () => {
     expect(lockCheckDelay(status("unlocked", { locksAt: now + 2 ** 40 }), now)).toBe(2_147_483_647);
   });
 
-  it("drops the profile editor's unsaved changes on erasing, and only then", () => {
-    expect(discardsUnsavedProfile("reset")).toBe(true);
-    for (const action of ["enable", "unlock", "lock", "change", "disable"] as const) {
-      expect(discardsUnsavedProfile(action)).toBe(false);
-    }
+  it("drops unsaved profile edits on any erase, and reloads on a change it did not make", () => {
+    const seen = (state: VaultStatus["state"], erasures = 0) => ({ state, erasures });
+    // Locking forgets; unlocking reloads, whoever did it.
+    expect(vaultEffects(seen("unlocked"), seen("locked"), false)).toEqual({ forget: true, reload: false, dropEdits: false });
+    expect(vaultEffects(seen("locked"), seen("unlocked"), true)).toEqual({ forget: false, reload: true, dropEdits: false });
+    // Its own turn-on or turn-off leaves the data as shown; another window's does not.
+    expect(vaultEffects(seen("unlocked"), seen("off"), true)).toEqual({ forget: false, reload: false, dropEdits: false });
+    expect(vaultEffects(seen("unlocked"), seen("off"), false)).toEqual({ forget: false, reload: true, dropEdits: false });
+    expect(vaultEffects(seen("off"), seen("unlocked"), false)).toEqual({ forget: false, reload: true, dropEdits: false });
+    // An erase, here or elsewhere, is told from a turn-off by the count.
+    // Everything shown goes with it (a plan holds profile values), then what is stored now comes back.
+    expect(vaultEffects(seen("locked", 2), seen("off", 3), true)).toEqual({ forget: true, reload: true, dropEdits: true });
+    expect(vaultEffects(seen("unlocked", 2), seen("off", 3), false)).toEqual({ forget: true, reload: true, dropEdits: true });
+    // Seen while it runs, still locked: edits go now, the reload waits for the passphrase or the end.
+    expect(vaultEffects(seen("locked", 2), seen("locked", 3), false)).toEqual({ forget: true, reload: false, dropEdits: true });
+    // A count that went down (an answer built without it) is no erase.
+    expect(vaultEffects(seen("off", 3), seen("off", 0), false).dropEdits).toBe(false);
+    expect(vaultEffects(seen("unlocked"), seen("unlocked"), false)).toEqual({ forget: false, reload: false, dropEdits: false });
+  });
+
+  it("follows a stored change when it can be a vault change, not each use of the key", () => {
+    expect(vaultChangeMatters([{ area: "session", change: "changed" }])).toBe(false);
+    expect(vaultChangeMatters([{ area: "session", change: "removed" }])).toBe(true);
+    expect(vaultChangeMatters([{ area: "session", change: "added" }])).toBe(true);
+    expect(vaultChangeMatters([{ area: "local", change: "changed" }])).toBe(true);
+    expect(vaultChangeMatters([])).toBe(false);
+  });
+
+  it("shows an answer to a protected request only if nothing was locked, erased, or reloaded since it was sent", () => {
+    expect(answerApplies(4, 4, "unlocked")).toBe(true);
+    expect(answerApplies(4, 4, "off")).toBe(true);
+    expect(answerApplies(4, 5, "unlocked")).toBe(false);
+    expect(answerApplies(4, 4, "locked")).toBe(false);
   });
 
   it("puts a refused passphrase beside the field at fault, and anything else on the status line", () => {

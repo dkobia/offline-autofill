@@ -44,3 +44,12 @@ export const VAULT_KEY = "vault";
 export const VAULT_MIGRATION_KEY = "vault-migration";
 /** The unlocked data key and when it was last used, in session (memory-only) storage. */
 export const VAULT_SESSION_KEY = "vault-session";
+/**
+ * How many times everything was erased, counted up as an erase begins. In
+ * the clear, a number only: it tells another open panel that an erase, not a
+ * turn-off, ended encryption, so it drops unsaved edits of erased data.
+ */
+export const VAULT_ERASURES_KEY = "vault-erasures";
+
+/** What an open panel watches to follow a change another window or the background made. */
+export const VAULT_WATCHED_KEYS = [VAULT_KEY, VAULT_MIGRATION_KEY, VAULT_ERASURES_KEY, VAULT_SESSION_KEY, SETTINGS_KEY] as const;

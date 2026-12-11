@@ -326,7 +326,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     try {
       await run();
     } catch (error) {
-      const status = await vaultStatus().catch((): VaultStatus => ({ state: "locked", locksAt: null, autoLockMinutes: 0, unfinished: null }));
+      const status = await vaultStatus().catch((): VaultStatus => ({ state: "locked", locksAt: null, autoLockMinutes: 15, unfinished: null, erasures: 0 }));
       if (error instanceof VaultRefused) {
         if (error.code === "unfinished") {
           logUnfinished(error.cause);

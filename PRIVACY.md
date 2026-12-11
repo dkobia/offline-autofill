@@ -41,7 +41,7 @@ With the panel closed, the key stays in the browser's session memory, never on d
 If a change to turn encryption on or off is interrupted, some records may stay in their old form until it finishes, the next time the extension is used.
 Without the passphrase the encrypted data cannot be read, by you or by anyone else.
 There is no recovery: if you forget the passphrase, the only way back is to erase the profile, documents, and remembered fields and start again.
-These stay unencrypted: the settings, the record that holds the protected key, the identifiers of documents being cleaned up after a failed change, and the panel's own display preferences.
+These stay unencrypted: the settings, the record that holds the protected key, the identifiers of documents being cleaned up after a failed change, a count of how many times the data was erased, and the panel's own display preferences.
 Anyone who can read the browser's files can still see how many documents are stored and roughly how large they are.
 Data stored before encryption was turned on may remain in the browser's storage files on disk until the browser compacts them.
 

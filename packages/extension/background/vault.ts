@@ -40,7 +40,7 @@ import {
 } from "@offline-autofill/core";
 import type { VaultErrorCode, VaultMigration, VaultState } from "@offline-autofill/shared";
 import type { Platform } from "../platform/types";
-import { DOCUMENT_ORPHANS_KEY, PROTECTED_KEYS, VAULT_KEY, VAULT_MIGRATION_KEY, VAULT_SESSION_KEY, isDocumentDataKey } from "./storage-keys";
+import { DOCUMENT_ORPHANS_KEY, PROTECTED_KEYS, VAULT_ERASURES_KEY, VAULT_KEY, VAULT_MIGRATION_KEY, VAULT_SESSION_KEY, isDocumentDataKey } from "./storage-keys";
 
 /** A protected read or write while the vault is locked. The service answers the request with `{ locked: true }`. */
 export class VaultLocked extends Error {
@@ -78,6 +78,7 @@ export interface VaultReport {
   /** When an unlocked vault locks if nothing uses it first; null when off, locked, or never auto-locking. */
   locksAt: number | null;
   unfinished: VaultMigration | null;
+  erasures: number;
 }
 
 export interface Vault {
@@ -271,14 +272,22 @@ export function createVaultStore({ platform, autoLockMinutes, now = Date.now, it
     return marker === "seal" || marker === "open" ? marker : null;
   }
 
+  async function erasures(): Promise<number> {
+    const count = await platform.getSetting<unknown>(VAULT_ERASURES_KEY, 0);
+    return typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : 0;
+  }
+
   async function status(): Promise<VaultReport> {
+    const erased = await erasures();
     if (!(await isOn())) {
-      return { state: "off", locksAt: null, unfinished: null };
+      return { state: "off", locksAt: null, unfinished: null, erasures: erased };
     }
     const pending = await unfinished();
     return serial(async () => {
       const session = await liveSession();
-      return session ? { state: "unlocked", locksAt: session.locksAt, unfinished: pending } : { state: "locked", locksAt: null, unfinished: pending };
+      return session
+        ? { state: "unlocked", locksAt: session.locksAt, unfinished: pending, erasures: erased }
+        : { state: "locked", locksAt: null, unfinished: pending, erasures: erased };
     });
   }
 
@@ -365,7 +374,9 @@ export function createVaultStore({ platform, autoLockMinutes, now = Date.now, it
       if (!(await isOn())) {
         throw new VaultRefused("wrong-state", "Encryption is off.");
       }
-      // The records first, the vault last: a reset cut short is still locked, and can be run again.
+      // Counted first, so every open panel drops unsaved edits of what goes, even if this is cut short.
+      await platform.setSetting(VAULT_ERASURES_KEY, (await erasures()) + 1);
+      // The records next, the vault last: a reset cut short is still locked, and can be run again.
       for (const key of [...(await protectedKeys()), DOCUMENT_ORPHANS_KEY]) {
         await platform.removeSetting(key);
       }

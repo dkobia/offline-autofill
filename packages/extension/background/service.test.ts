@@ -48,7 +48,7 @@ import type { BuiltInModel, MessageHandler, Platform } from "../platform/types";
 import { EngineError, type EngineClient } from "./engines";
 import { splitRef } from "./frame-refs";
 import { DOCUMENTS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, startBackground } from "./service";
-import { VAULT_KEY, VAULT_SESSION_KEY } from "./storage-keys";
+import { VAULT_ERASURES_KEY, VAULT_KEY, VAULT_SESSION_KEY } from "./storage-keys";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "fixtures");
 
@@ -133,6 +133,7 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
     getSessionValue: async (key, fallback) => (session.has(key) ? (session.get(key) as never) : fallback),
     setSessionValue: async (key, value) => void session.set(key, value),
     removeSessionValue: async (key) => void session.delete(key),
+    onStorageChanged: () => undefined,
     sendMessage: async () => undefined,
     sendTabMessage: async (_tabId, message, frameId) => {
       const target = frameId === 0 ? document : frames.get(frameId);
@@ -1619,6 +1620,7 @@ describe("encryption at rest", () => {
       locksAt: null,
       autoLockMinutes: 15,
       unfinished: null,
+      erasures: 0,
     });
     expect(await vault(h, { type: "vault-unlock", passphrase: 42 })).toMatchObject({ ok: false, error: "wrong-passphrase" });
     expect(await h.send({ type: "get-profile" })).toEqual({ locked: true });
@@ -1707,8 +1709,11 @@ describe("encryption at rest", () => {
     const { h } = await stocked();
     await vault(h, { type: "vault-enable", passphrase: PASSPHRASE });
     await vault(h, { type: "vault-lock" });
-    expect(await vault(h, { type: "vault-reset" })).toMatchObject({ ok: true, state: "off" });
-    expect([...h.storage.keys()]).toEqual([SETTINGS_KEY]);
+    expect(await vault(h, { type: "vault-reset" })).toMatchObject({ ok: true, state: "off", erasures: 1 });
+    // Only the settings and the erase count stay: a number, which tells every open panel to drop unsaved edits.
+    expect([...h.storage.keys()].sort()).toEqual([SETTINGS_KEY, VAULT_ERASURES_KEY].sort());
+    expect(h.storage.get(VAULT_ERASURES_KEY)).toBe(1);
+    expect(await vault(h, { type: "vault-status" })).toMatchObject({ ok: true, state: "off", erasures: 1 });
     expect(h.session.size).toBe(0);
     expect(((await h.send({ type: "get-profile" })) as GetProfileResponse).profile).toMatchObject({ identity: {}, contact: {} });
     expect(await h.send({ type: "list-documents" })).toEqual({ documents: [] });
@@ -1859,7 +1864,7 @@ describe("encryption at rest", () => {
   it("says when it will lock: each use moves that later, asking does not, and nothing while it cannot lock on time", async () => {
     const { h } = await stocked();
     const start = h.clock.now;
-    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off", locksAt: null, autoLockMinutes: 15, unfinished: null });
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off", locksAt: null, autoLockMinutes: 15, unfinished: null, erasures: 0 });
     expect(await vault(h, { type: "vault-enable", passphrase: PASSPHRASE })).toMatchObject({ ok: true, state: "unlocked", locksAt: start + 15 * MINUTE });
     h.clock.now += 5 * MINUTE;
     await h.send({ type: "get-profile" });
@@ -1868,7 +1873,7 @@ describe("encryption at rest", () => {
     h.clock.now += 14 * MINUTE;
     expect(await vault(h, { type: "vault-status" })).toMatchObject({ state: "unlocked", locksAt: start + 20 * MINUTE });
     h.clock.now += 1 * MINUTE;
-    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "locked", locksAt: null, autoLockMinutes: 15, unfinished: null });
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "locked", locksAt: null, autoLockMinutes: 15, unfinished: null, erasures: 0 });
     expect(h.session.has(VAULT_SESSION_KEY)).toBe(false);
     await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE });
     expect(await vault(h, { type: "set-auto-lock", minutes: 0 })).toMatchObject({ ok: true, state: "unlocked", locksAt: null, autoLockMinutes: 0 });
@@ -1939,7 +1944,7 @@ describe("encryption at rest", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await vault(h, { type: "vault-disable", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "unfinished", state: "unlocked", unfinished: "open" });
     expect(h.storage.has(VAULT_KEY)).toBe(true);
-    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off", locksAt: null, autoLockMinutes: 15, unfinished: null });
+    expect(await vault(h, { type: "vault-status" })).toEqual({ ok: true, state: "off", locksAt: null, autoLockMinutes: 15, unfinished: null, erasures: 0 });
     for (const value of h.storage.values()) expect(isEnvelope(value)).toBe(false);
     expect(h.storage.get(PROFILE_KEY)).toMatchObject({ identity: { firstName: "Ada" } });
     expect(h.storage.has("vault-migration")).toBe(false);

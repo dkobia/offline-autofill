@@ -31,6 +31,7 @@ import type {
   VaultStatus,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
+import { VAULT_WATCHED_KEYS } from "../background/storage-keys";
 import { ENGINE_LABELS, acceptsApiKey, endpointAfterSwitch, availableEngines, defaultSettings, isLocalEndpoint, isServerEngine, normalizeSettings } from "../lib/settings";
 import {
   CAPTURE_INTRO,
@@ -97,14 +98,16 @@ import {
   SAVE_AFTER_UNLOCK,
   SITES_LOCKED,
   UNLOCK_INTRO,
+  answerApplies,
   autoLockChoices,
-  discardsUnsavedProfile,
   encryptionView,
   fieldAtFault,
   focusAfter,
   isLocked,
   lockCheckDelay,
   statusRetryDelay,
+  vaultChangeMatters,
+  vaultEffects,
   offerEncryption,
   passphraseProblem,
   resetConfirmed,
@@ -222,6 +225,16 @@ let lockCheck: ReturnType<typeof setTimeout> | undefined;
 let vaultAnswers = 0;
 /** Status checks in a row that got no answer; they are retried a few times (vault-view.ts). */
 let unansweredChecks = 0;
+/** How many erases the panel has seen: one more, by anyone, drops unsaved profile edits. */
+let vaultErasures = 0;
+/**
+ * The protected data's generation, moved on whenever the panel forgets it
+ * (a lock, an erase): an answer to a request sent before is dropped, never
+ * painted over what came since (vault-view.ts answerApplies).
+ */
+let protectedGen = 0;
+/** Reloads of the protected data; only the latest one paints. */
+let reloads = 0;
 /** The view the user chose; while locked, Fill, Profile, and Documents show the unlock view in its place (vault-view.ts). */
 let requestedView: ViewId = "fill-view";
 /** Whether the user said "Not now" to the Profile view's offer of encryption. */
@@ -458,6 +471,7 @@ async function runScan(): Promise<void> {
   } else {
     renderSummary({ kind: "idle" });
   }
+  const sent = protectedGen;
   let response: ScanResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "scan-page" })) as ScanResponse | LockedResponse | undefined;
@@ -467,7 +481,11 @@ async function runScan(): Promise<void> {
     setBusy(false);
   }
   if (isLocked(response)) {
-    void applyVaultState("locked");
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (!response) {
@@ -1044,6 +1062,7 @@ async function runAssign(field: UnmappedField, picker: HTMLSelectElement): Promi
   const pickers = Array.from(el.planOutput.querySelectorAll<HTMLSelectElement>("select.assign-key"));
   const position = pickers.indexOf(picker);
   setBusy(true);
+  const sent = protectedGen;
   let response: AssignFieldResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "assign-field", tabId: current.tabId, ref: field.ref, ...choice })) as AssignFieldResponse | LockedResponse | undefined;
@@ -1053,7 +1072,11 @@ async function runAssign(field: UnmappedField, picker: HTMLSelectElement): Promi
     setBusy(false);
   }
   if (isLocked(response)) {
-    void applyVaultState("locked");
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   // A scan since the request owns the plan on screen now.
@@ -1172,6 +1195,7 @@ async function runFill(): Promise<void> {
     button.textContent = "Filling…";
   }
   setBusy(true);
+  const sentAt = protectedGen;
   let response: FillResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "fill-page", tabId: current.tabId, requests })) as FillResponse | LockedResponse | undefined;
@@ -1183,7 +1207,11 @@ async function runFill(): Promise<void> {
   }
   if (isLocked(response)) {
     // Nothing was written: the background refused before asking the page.
-    void applyVaultState("locked");
+    meetLock(sentAt);
+    return;
+  }
+  if (!answerApplies(sentAt, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (scan !== current) {
@@ -1231,6 +1259,7 @@ async function runReadAnswers(): Promise<void> {
   setRunStatus(READING_STATUS);
   // What the fill actually wrote, so a field still holding it is not offered back as an answer.
   const planned = scan ? plannedValues(scan.plan, filledRefs, writtenValues) : [];
+  const sent = protectedGen;
   let response: ReadAnswersResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "read-answers", planned })) as ReadAnswersResponse | LockedResponse | undefined;
@@ -1240,7 +1269,11 @@ async function runReadAnswers(): Promise<void> {
     setBusy(false);
   }
   if (isLocked(response)) {
-    void applyVaultState("locked");
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (!response) {
@@ -1375,6 +1408,7 @@ async function runSaveAnswers(): Promise<void> {
   }
   // The profile's own Save waits too: a stale whole-profile save queued behind this one would erase what it stores.
   setBusy(true);
+  const sent = protectedGen;
   let response: SaveAnswersResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "save-answers", chosen })) as SaveAnswersResponse | LockedResponse | undefined;
@@ -1384,13 +1418,18 @@ async function runSaveAnswers(): Promise<void> {
     setBusy(false);
   }
   if (isLocked(response)) {
-    void applyVaultState("locked");
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (response) {
     // What was stored is the profile now, whatever the view did meanwhile; the editor had no unsaved changes (see runReadAnswers).
     profile = normalizeProfile(response.profile);
     renderProfile();
+    renderOffer();
   }
   if (capture !== current) {
     return;
@@ -1501,6 +1540,7 @@ async function saveProfile(): Promise<void> {
     return;
   }
   setBusy(true);
+  const sent = protectedGen;
   let response: GetProfileResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "save-profile", profile })) as GetProfileResponse | LockedResponse | undefined;
@@ -1511,8 +1551,12 @@ async function saveProfile(): Promise<void> {
   }
   if (isLocked(response)) {
     // The editor keeps the changes (it is dirty), and says so once unlocked.
-    void applyVaultState("locked");
+    meetLock(sent);
     showStatus(el.profileStatus, SAVE_AFTER_UNLOCK, "error");
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (!response) {
@@ -1522,7 +1566,6 @@ async function saveProfile(): Promise<void> {
   profile = response.profile;
   state = profileClean(state);
   renderProfile();
-  renderOffer();
   showStatus(el.profileStatus, "Profile saved.", "ok");
 }
 
@@ -1540,6 +1583,8 @@ el.documentFileInput.addEventListener("change", () => {
 });
 
 function renderDocuments(): void {
+  // Whether there is anything to encrypt may have just changed (a first document, the last one gone).
+  renderOffer();
   el.documentList.replaceChildren();
   const cards = documentCards(documents);
   if (cards.length === 0) {
@@ -1628,14 +1673,18 @@ async function addDocument(file: File): Promise<void> {
   showStatus(el.documentsStatus, `Adding ${file.name}…`);
   el.addDocumentButton.disabled = true;
   try {
+    const sent = protectedGen;
     const data = await encodeFile(file);
     const response = (await platform.sendMessage({
       type: "add-document",
       document: { kind: guessDocumentKind(file.name, file.type), description: "", fileName: file.name, mimeType: file.type, data },
     })) as AddDocumentResponse | LockedResponse | undefined;
     if (isLocked(response)) {
-      void applyVaultState("locked");
+      meetLock(sent);
       showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
+      return;
+    }
+    if (!answerApplies(sent, protectedGen, vaultState)) {
       return;
     }
     if (!response) {
@@ -1678,9 +1727,14 @@ function editingDocuments(): boolean {
 
 /** After an unanswered change nothing is known: show what is stored, not what was typed. */
 async function reloadDocuments(): Promise<void> {
+  const sent = protectedGen;
   const response = await changeDocuments({ type: "list-documents" });
   if (isLocked(response)) {
-    void applyVaultState("locked");
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (response) {
@@ -1690,10 +1744,15 @@ async function reloadDocuments(): Promise<void> {
 }
 
 async function updateDocument(id: string, kind: DocumentKind, description: string): Promise<void> {
+  const sent = protectedGen;
   const response = await changeDocuments({ type: "update-document", id, kind, description });
   if (isLocked(response)) {
-    void applyVaultState("locked");
+    meetLock(sent);
     showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (!response) {
@@ -1717,10 +1776,15 @@ async function updateDocument(id: string, kind: DocumentKind, description: strin
 }
 
 async function removeDocument(id: string, fileName: string): Promise<void> {
+  const sent = protectedGen;
   const response = await changeDocuments({ type: "remove-document", id });
   if (isLocked(response)) {
-    void applyVaultState("locked");
+    meetLock(sent);
     showStatus(el.documentsStatus, RETRY_AFTER_UNLOCK, "error");
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (!response) {
@@ -1867,16 +1931,26 @@ el.disableHint.textContent = DISABLE_HINT;
 el.autoLockHint.textContent = AUTO_LOCK_HINT;
 
 /**
- * The vault's state changed, as an answer said. Locking forgets what the
- * panel showed of the protected data (the plan, the documents, and the
- * profile unless it holds unsaved changes); unlocking, or erasing from the
- * locked state, loads it again. Either way the view the user chose comes
- * back, or the unlock view stands in for it.
+ * The vault's state, as an answer or a check said. Locking forgets what the
+ * panel showed of the protected data (the plan, the documents, the sites,
+ * and the profile, except unsaved edits, which stay behind the unlock view
+ * until unlock or erase); unlocking, an erase, and any change this panel did
+ * not make itself load it again (vault-view.ts vaultEffects). Either way the
+ * view the user chose comes back, or the unlock view stands in for it.
  */
-async function applyVaultState(next: VaultState): Promise<void> {
+async function applyVaultState(next: VaultState, { own = true, erasures = vaultErasures }: { own?: boolean; erasures?: number } = {}): Promise<void> {
+  // Every state applied counts, whatever its source: a status check sent before it is stale.
+  vaultAnswers++;
+  if (next !== "unlocked") {
+    vaultLocksAt = null;
+  }
   const before = vaultState;
+  const effects = vaultEffects({ state: before, erasures: vaultErasures }, { state: next, erasures }, own);
   vaultState = next;
-  if (before !== next) {
+  // Never back down: an answer that could not read the count says 0.
+  vaultErasures = Math.max(vaultErasures, erasures);
+  const changed = before !== next || effects.dropEdits;
+  if (changed) {
     // What the encryption lines said was about the state before ("Locked." under "Off.").
     el.encryptionStatus.hidden = true;
     el.unlockStatus.hidden = true;
@@ -1884,22 +1958,39 @@ async function applyVaultState(next: VaultState): Promise<void> {
       clearFieldError(form);
     }
   }
-  if (next === "locked" && before !== "locked") {
+  if (effects.dropEdits) {
+    // Erased: nothing shown may outlive it, the plan's values and unsaved edits included.
+    discardProfileEdits();
+  }
+  if (effects.forget) {
     forgetProtected();
   }
-  if (next !== "locked" && before === "locked") {
+  if (effects.reload) {
     await reloadProtected();
   }
   renderEncryption();
   renderOffer();
   paintView();
   armLockCheck();
-  if (before !== next && focusLost()) {
+  if (changed && focusLost()) {
     // The control that had focus went with the view (an auto-lock, another window): the view now shown takes it.
     focusView();
   }
-  if (requestedView === "settings-view" && before !== next) {
+  if (requestedView === "settings-view" && changed) {
     void loadSites();
+  }
+}
+
+/**
+ * A {locked: true} answer: applied when nothing changed since the request
+ * went out; otherwise the status is asked, since the lock it reports may be
+ * older than an unlock.
+ */
+function meetLock(sent: number): void {
+  if (sent === protectedGen) {
+    void applyVaultState("locked");
+  } else {
+    void checkVault();
   }
 }
 
@@ -1940,13 +2031,12 @@ function moveFocus(target: FocusTarget | null, status: HTMLElement): void {
   }
 }
 
-/** A vault answer: what it says about the lock and any unfinished change, then its state applied. */
-async function applyVaultStatus(status: VaultStatus): Promise<void> {
-  vaultAnswers++;
+/** A vault answer: what it says about the lock and any unfinished change, then its state applied; `own` when this panel asked for the change. */
+async function applyVaultStatus(status: VaultStatus, own = true): Promise<void> {
   vaultLocksAt = status.locksAt;
   vaultUnfinished = status.unfinished;
   settings = { ...settings, autoLockMinutes: status.autoLockMinutes };
-  await applyVaultState(status.state);
+  await applyVaultState(status.state, { own, erasures: status.erasures });
 }
 
 /**
@@ -1983,8 +2073,39 @@ async function checkVault(): Promise<void> {
   if (vaultAnswers !== seen) {
     return;
   }
-  await applyVaultStatus(response);
+  // Not this panel's doing: a timer, the panel showing again, or a change made elsewhere.
+  await applyVaultStatus(response, false);
 }
+
+/**
+ * Follows the vault as stored, whoever changes it: another window locking,
+ * unlocking, turning off, or erasing, or the background locking or
+ * finishing a migration. One check at a time; changes meanwhile ask for one more.
+ */
+let following = false;
+let followAgain = false;
+
+async function followVault(): Promise<void> {
+  if (following) {
+    followAgain = true;
+    return;
+  }
+  following = true;
+  try {
+    do {
+      followAgain = false;
+      await checkVault();
+    } while (followAgain);
+  } finally {
+    following = false;
+  }
+}
+
+platform.onStorageChanged(VAULT_WATCHED_KEYS, (changes) => {
+  if (vaultChangeMatters(changes)) {
+    void followVault();
+  }
+});
 
 // A hidden panel's timers may be throttled past the lock: check again when it shows.
 document.addEventListener("visibilitychange", () => {
@@ -1994,6 +2115,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function forgetProtected(): void {
+  protectedGen++;
   // Transient lines about protected data ("Removed cv.pdf.") go with it.
   for (const line of [el.profileStatus, el.documentsStatus, el.sitesStatus]) {
     line.hidden = true;
@@ -2022,12 +2144,20 @@ function forgetProtected(): void {
 
 /** The profile (unless the editor holds unsaved changes) and the documents, as stored now. */
 async function reloadProtected(): Promise<void> {
+  const reload = ++reloads;
+  const sent = protectedGen;
   const [profileResponse, documentsResponse] = (await Promise.all([
     platform.sendMessage({ type: "get-profile" }).catch(() => undefined),
     platform.sendMessage({ type: "list-documents" }).catch(() => undefined),
   ])) as [GetProfileResponse | LockedResponse | undefined, ListDocumentsResponse | LockedResponse | undefined];
+  if (reload !== reloads || sent !== protectedGen) {
+    // Another reload, a lock, or an erase came since: it owns what is on screen.
+    return;
+  }
   if (isLocked(profileResponse) || isLocked(documentsResponse)) {
     vaultState = "locked";
+    vaultLocksAt = null;
+    forgetProtected();
     return;
   }
   if (profileResponse && !state.profileDirty) {
@@ -2145,13 +2275,12 @@ async function runVault(action: VaultAction, message: object, target: HTMLElemen
   }
   if (!response) {
     showStatus(target, NO_BACKGROUND, "error");
+    focusStatus(target);
     // A worker stopped mid-way finishes at the next message: ask, and show what it did.
     void checkVault();
     return undefined;
   }
-  if (response.ok && discardsUnsavedProfile(action)) {
-    discardProfileEdits();
-  }
+  // An erase among them drops unsaved profile edits: its answer carries one more erase.
   await applyVaultStatus(response);
   if (!response.ok) {
     const field = form ? fieldAtFault(action, response.error) : null;
@@ -2160,6 +2289,7 @@ async function runVault(action: VaultAction, message: object, target: HTMLElemen
       showFieldError(form, field, vaultErrorText(response));
     } else {
       showStatus(target, vaultErrorText(response), "error");
+      focusStatus(target);
     }
     return response;
   }
@@ -2167,6 +2297,14 @@ async function runVault(action: VaultAction, message: object, target: HTMLElemen
   onDone?.();
   moveFocus(focusAfter(action, visibleView(requestedView, vaultState)), target);
   return response;
+}
+
+/** Focus to a status line that says what went wrong (it takes focus: tabindex -1), in view; never left on the page. */
+function focusStatus(line: HTMLElement): void {
+  if (line.getClientRects().length > 0) {
+    line.focus();
+    line.scrollIntoView({ block: "nearest" });
+  }
 }
 
 /** The editor back to an empty, saved profile, unsaved changes and any "save again" note dropped. */
@@ -2318,6 +2456,7 @@ el.forgetAllSitesButton.addEventListener("click", () => void forgetSites());
 const NO_BACKGROUND = "The extension’s background didn’t answer. Reload the extension and try again.";
 
 async function loadSites(): Promise<void> {
+  const sent = protectedGen;
   let response: SiteMappingsResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage({ type: "list-site-mappings" })) as SiteMappingsResponse | LockedResponse | undefined;
@@ -2327,7 +2466,11 @@ async function loadSites(): Promise<void> {
   if (isLocked(response)) {
     // Settings stays open while locked; only the sites wait for the passphrase.
     renderSitesLocked();
-    void applyVaultState("locked");
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (!response) {
@@ -2379,6 +2522,7 @@ function renderSites(sites: SiteSummary[]): void {
 /** Forgets one site's remembered fields, or every site's. */
 async function forgetSites(host?: string): Promise<void> {
   const request = host === undefined ? { type: "clear-site-mappings" } : { type: "clear-site-mappings", host };
+  const sent = protectedGen;
   let response: SiteMappingsResponse | LockedResponse | undefined;
   try {
     response = (await platform.sendMessage(request)) as SiteMappingsResponse | LockedResponse | undefined;
@@ -2387,7 +2531,11 @@ async function forgetSites(host?: string): Promise<void> {
   }
   if (isLocked(response)) {
     renderSitesLocked();
-    void applyVaultState("locked");
+    meetLock(sent);
+    return;
+  }
+  if (!answerApplies(sent, protectedGen, vaultState)) {
+    // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
   }
   if (!response) {
@@ -2405,6 +2553,7 @@ async function forgetSites(host?: string): Promise<void> {
 }
 
 async function boot(): Promise<void> {
+  const seen = vaultAnswers;
   const [settingsResponse, vaultResponse, profileResponse, documentsResponse, open, dismissed] = (await Promise.all([
     platform.sendMessage({ type: "get-settings" }),
     platform.sendMessage({ type: "vault-status" }),
@@ -2426,6 +2575,7 @@ async function boot(): Promise<void> {
   vaultState = locked ? "locked" : (vaultResponse?.state ?? "off");
   vaultLocksAt = vaultResponse?.locksAt ?? null;
   vaultUnfinished = vaultResponse?.unfinished ?? null;
+  vaultErasures = vaultResponse?.erasures ?? 0;
   profile = normalizeProfile(isLocked(profileResponse) ? undefined : profileResponse?.profile);
   state = profileClean(state);
   documents = normalizeDocuments(isLocked(documentsResponse) ? undefined : documentsResponse?.documents);
@@ -2438,6 +2588,10 @@ async function boot(): Promise<void> {
   renderOffer();
   paintView();
   armLockCheck();
+  if (vaultAnswers !== seen) {
+    // The vault changed while the panel was loading, and what was just painted may predate it.
+    void checkVault();
+  }
   await probe();
 }
 
