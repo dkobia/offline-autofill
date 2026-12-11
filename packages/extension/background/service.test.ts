@@ -952,6 +952,11 @@ describe("frames", () => {
     expect(scan.plan.assignments.length).toBeGreaterThan(0);
     expect(scan.plan.assignments.every((a) => a.ref.startsWith("42@"))).toBe(true);
     expect(scan.unmapped.every((u) => u.ref.startsWith("42@"))).toBe(true);
+    // The page's order covers every row offered and every row left, so an assigned row can take its place.
+    const order = new Map(scan.order.map((ref, index) => [ref, index]));
+    for (const row of [...scan.plan.assignments, ...scan.plan.attachments, ...scan.unmapped]) expect(order.has(row.ref)).toBe(true);
+    const positions = scan.plan.assignments.map((a) => order.get(a.ref)!);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
     const first = scan.plan.assignments.find((a) => a.key === "identity.firstName")!;
 
     const fill = (await h.send({

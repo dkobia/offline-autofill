@@ -22,14 +22,23 @@ function fakeApi(availability: LanguageModelAvailability, answer = "{}") {
 
 describe("builtInModelOf", () => {
   it("reports an old Chrome, without the global, as unavailable and refuses to create", async () => {
-    const model = builtInModelOf(undefined);
+    const model = builtInModelOf(() => undefined);
     expect(await model.availability()).toBe("unavailable");
     await expect(model.create()).rejects.toThrow("no built-in model");
   });
 
+  it("never touches the global until the model is used", async () => {
+    const { api } = fakeApi("available", "{}");
+    const lookup = vi.fn(() => api);
+    const model = builtInModelOf(lookup);
+    expect(lookup).not.toHaveBeenCalled();
+    await model.availability();
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
   it("asks for text in and out, pins sampling, seats the system prompt first, and constrains the answer", async () => {
     const { api, session } = fakeApi("available", '{"ok":true}');
-    const model = builtInModelOf(api);
+    const model = builtInModelOf(() => api);
     expect(await model.availability()).toBe("available");
     expect(api.availability).toHaveBeenCalledWith({
       expectedInputs: [{ type: "text", languages: ["en"] }],
@@ -50,7 +59,7 @@ describe("builtInModelOf", () => {
 
   it("passes the abort signal through and reports download progress", async () => {
     const { api, session } = fakeApi("downloadable");
-    const model = builtInModelOf(api);
+    const model = builtInModelOf(() => api);
     const onProgress = vi.fn();
     const controller = new AbortController();
     const created = await model.create({ signal: controller.signal, onProgress });
@@ -62,7 +71,7 @@ describe("builtInModelOf", () => {
 
   it("sends no system prompt when there is none", async () => {
     const { api } = fakeApi("available");
-    await builtInModelOf(api).create();
+    await builtInModelOf(() => api).create();
     expect(vi.mocked(api.create).mock.calls[0]![0]!.initialPrompts).toBeUndefined();
   });
 });

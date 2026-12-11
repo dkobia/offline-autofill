@@ -84,6 +84,7 @@ The panel reviews attachments as rows like any other, and the fill counts files 
 
 What the user confirmed is remembered per site (`mapping/remembered.ts`), so a repeat visit needs neither their hands nor the model.
 Each field of a "Not recognized" list carries the keys it may take (`assignableKeys`: profile keys with a value that `keyFitsField` allows, never a built-in key for a third-party field; `assignableKinds` for uploads); the panel's picker sends `assign-field`, and the background checks the choice against the field again, plans that one field, and remembers it.
+The scan carries the page's order as refs (`order`: fields, then uploads, top frame first), so an assigned row takes its place in the review rather than the end.
 After a fill, the background remembers the model's mappings whose fields were written; the rules' own mappings are never remembered, so a fix to the rules takes effect.
 An entry is the frame's hostname, the field's signature (type, name, id, label, section; generated ids dropped; an ordinal tells identical fields apart), and the key: never a value and never a ref.
 On a scan, `recallMappings` matches them to the page, and `resolveMappings` / `resolveUploads` apply them in order: the user's choices beat the rules, the rules, the model's kept mappings for what the rules left, then the model; each is checked against the field as any mapping is.
@@ -108,6 +109,7 @@ Saved answers are then keys: `answer.<id>`, described by their question, matched
   The build aliases `@platform` to the right implementation per target.
   That includes the browser's built-in model: Chrome's Prompt API (`LanguageModel`, typed in `platform/language-model.d.ts`) is wrapped by `platform/built-in-model.ts` as `Platform.builtInModel`, and Firefox has none.
   The engine client (`background/engines/built-in.ts`) and the panel's download button reach the model only through that seam.
+  The seam looks the `LanguageModel` global up only when the model is used: Chrome logs a warning when it is touched in a browser without the model's service, so a worker on another engine never touches it.
 - The model maps fields to keys and uploads to document kinds; it never sees a profile value or a document.
   Nothing before `planFill` may carry one, and no prompt may ever include one: not a file, not its name, not the user's description of it.
   The summary prompt carries page text (title, headings, paragraphs, buttons) and field labels, types, sections, and required flags; still never a value, never a field ref.

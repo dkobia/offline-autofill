@@ -732,6 +732,8 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, kept?: Review
     const name = document.createElement("span");
     name.className = "plan-label";
     name.textContent = row.label;
+    // The label is cut to one line at narrow widths: hovering shows the whole.
+    name.title = row.label;
     let value: HTMLElement;
     if (row.file && row.file.choices.length > 1) {
       // Several stored documents fit: the value is the choice itself, the planned one first.
@@ -752,6 +754,7 @@ function renderPlan(response: Extract<ScanResponse, { ok: true }>, kept?: Review
       value = document.createElement("span");
       value.className = "plan-value";
       value.textContent = row.value;
+      value.title = row.value;
     }
     label.append(checkbox, name, value);
     // Always present, so an edit can say so; empty when the mapping is confident and unedited.
@@ -1345,6 +1348,8 @@ function renderCapture(candidates: AnswerCandidate[]): void {
     const name = document.createElement("span");
     name.className = "plan-label";
     name.textContent = row.label;
+    // The label is cut to one line at narrow widths: hovering shows the whole.
+    name.title = row.label;
     const value = document.createElement("span");
     value.className = "plan-value";
     // A multi-line answer shows its first line; the title carries the whole.
