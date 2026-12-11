@@ -53,8 +53,10 @@ const liveEnvironment: CollectEnvironment = {
       }
     }
     const rect = el.getBoundingClientRect();
-    // Zero-size or pushed off the page (left: -9999px honeypots).
-    return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0;
+    // Zero-size or pushed off the page (left: -9999px honeypots). In page
+    // coordinates: a field scrolled above the viewport is still on the page.
+    const view = el.ownerDocument.defaultView;
+    return rect.width > 0 && rect.height > 0 && rect.right + (view?.scrollX ?? 0) > 0 && rect.bottom + (view?.scrollY ?? 0) > 0;
   },
 };
 

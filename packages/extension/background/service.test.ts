@@ -1397,9 +1397,49 @@ describe("highlighting a review row's control", () => {
     };
     expect(await h.send({ type: "highlight-field", tabId: 7, ref: "42@#nothing", scroll: false })).toEqual({ found: false });
     expect(sent).toEqual([{ frameId: 42, message: { type: "highlight", ref: "#nothing", scroll: false } }]);
-    // Nothing was drawn, so clearing asks no frame.
+  });
+
+  it("clears every frame when it does not know where the outline is, as after a worker restart", async () => {
+    const h = harness(page, undefined, { frames: { 42: "job-application.html" } });
+    let injected = 0;
+    h.platform.injectContentScript = async () => {
+      injected++;
+    };
+    // Drawn by a worker that has since restarted: this one has no record of it.
+    await h.platform.sendTabMessage(7, { type: "highlight", ref: '[name="applicant_first"]', scroll: false }, 42);
+    expect(outlined(h.frames.get(42)!)).toBe(1);
     await h.send({ type: "clear-highlight", tabId: 7 });
-    expect(sent).toHaveLength(1);
+    expect(outlined(h.frames.get(42)!)).toBe(0);
+    expect(injected).toBe(0);
+  });
+
+  it("leaves no outline when a clear lands while a highlight waits for another frame to clear", async () => {
+    const h = harness(page, undefined, { frames: { 42: "job-application.html" } });
+    await h.send({ type: "save-profile", profile });
+    await h.send({ type: "save-settings", settings });
+    const scan = (await h.send({ type: "scan-page" })) as ScanResponse;
+    if (!scan.ok) throw new Error(scan.message);
+    const framed = scan.plan.assignments.find((a) => a.ref.startsWith("42@"))!;
+    await h.send({ type: "highlight-field", tabId: scan.tabId, ref: framed.ref, scroll: false });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const original = h.platform.sendTabMessage;
+    let held = false;
+    h.platform.sendTabMessage = async (tabId, message, frameId) => {
+      if (!held && (message as ContentRequest).type === "clear-highlight" && frameId === 42) {
+        held = true;
+        await gate;
+      }
+      return original(tabId, message, frameId);
+    };
+    const pending = h.send({ type: "highlight-field", tabId: scan.tabId, ref: "#code", scroll: false });
+    await Promise.resolve();
+    const cleared = h.send({ type: "clear-highlight", tabId: scan.tabId });
+    release();
+    await Promise.all([pending, cleared]);
+    expect(outlined(h.frames.get(42)!)).toBe(0);
+    expect(outlined(h.document)).toBe(0);
   });
 
   it("leaves no outline when a clear overtakes a highlight still on its way", async () => {

@@ -46,12 +46,32 @@ export function highlightTarget(document: Document, ref: string): Element | unde
   return undefined;
 }
 
+/** Below this, a box is the screen-reader-only pattern (1px, clipped), not something a person sees. */
+const MIN_BOX = 3;
+
+/**
+ * Whether an element shows a box a person could find. A control hidden the
+ * screen-reader-only way (a 1px box, or one clipped to nothing) has none,
+ * whatever size it reports, so the outline goes around what shows instead.
+ */
 function hasBox(element: Element): boolean {
   if (typeof element.getBoundingClientRect !== "function") {
     return false;
   }
   const rect = element.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  if (rect.width < MIN_BOX || rect.height < MIN_BOX) {
+    return false;
+  }
+  const style = element.ownerDocument.defaultView?.getComputedStyle?.(element);
+  return !style || !clippedAway(style);
+}
+
+function clippedAway(style: CSSStyleDeclaration): boolean {
+  const clip = style.getPropertyValue("clip").replace(/\s+/g, "");
+  if (/^rect\(0(px)?,?0(px)?,?0(px)?,?0(px)?\)$/.test(clip) || clip === "rect(1px,1px,1px,1px)") {
+    return true;
+  }
+  return /inset\((50|100)%/.test(style.getPropertyValue("clip-path"));
 }
 
 /** Outlines the control a ref names, replacing any outline already shown; false when the ref names nothing. */
@@ -117,7 +137,8 @@ export function showHighlight(document: Document, ref: string, options: Highligh
 
   if (options.scroll && typeof target.scrollIntoView === "function") {
     const reduced = view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    target.scrollIntoView({ block: "center", inline: "nearest", behavior: reduced ? "auto" : "smooth" });
+    // Vertical only: a wide box must never pull the page sideways.
+    target.scrollIntoView({ block: "center", inline: "start", behavior: reduced ? "auto" : "smooth" });
   }
   return true;
 }

@@ -37,6 +37,25 @@ describe("highlighting a review row's control", () => {
     expect(highlightTarget(document, "#missing")).toBeUndefined();
   });
 
+  it("looks past a control hidden the screen-reader-only way to what shows", () => {
+    const document = parseDocument(`<form>
+      <div id="tiny-zone"><input type="file" id="tiny"></div>
+      <div id="clipped-zone"><input type="file" id="clipped" style="position:absolute; clip: rect(0 0 0 0)"></div>
+      <div id="inset-zone"><input type="file" id="inset" style="clip-path: inset(50%)"></div>
+    </form>`);
+    withBoxes(document, ["tiny-zone", "clipped", "clipped-zone", "inset", "inset-zone"]);
+    // linkedom computes no style; the inline style is what a browser would compute here.
+    Object.defineProperty(document.defaultView!, "getComputedStyle", { configurable: true, value: (element: HTMLElement) => element.style });
+    // The 1px box the pattern leaves behind.
+    Object.defineProperty(document.getElementById("tiny")!, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ top: 100, left: 10, width: 1, height: 1, right: 11, bottom: 101 }),
+    });
+    expect(highlightTarget(document, "#tiny")?.id).toBe("tiny-zone");
+    expect(highlightTarget(document, "#clipped")?.id).toBe("clipped-zone");
+    expect(highlightTarget(document, "#inset")?.id).toBe("inset-zone");
+  });
+
   it("outlines nothing when no box is found on the way up", () => {
     const document = parseDocument(FORM);
     withBoxes(document, []);

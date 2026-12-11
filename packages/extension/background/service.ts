@@ -518,6 +518,10 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     const previous = highlighted.get(tabId);
     if (previous !== undefined && previous !== frameId) {
       await clearFrameHighlight(tabId, previous);
+      if (highlightTurn.get(tabId) !== turn) {
+        // Overtaken while the other frame cleared: nothing was drawn, and recording this frame would undo a clear.
+        return { found: false };
+      }
     }
     highlighted.set(tabId, frameId);
     const answer = await askFrame<HighlightResponse>(tabId, frameId, { type: "highlight", ref: local, scroll });
@@ -533,14 +537,29 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     return { found };
   }
 
-  /** Clears the tab's outline, and outruns any highlight still on its way. */
+  /**
+   * Clears the tab's outline, and outruns any highlight still on its way.
+   * With no frame recorded (a worker restart forgot it) every frame is
+   * asked, since the panel clears only after it drew one.
+   */
   async function clearPageHighlight(tabId: number): Promise<void> {
+    if (!Number.isInteger(tabId)) {
+      return;
+    }
     highlightTurn.set(tabId, ++highlightCount);
     const frameId = highlighted.get(tabId);
     highlighted.delete(tabId);
     if (frameId !== undefined) {
       await clearFrameHighlight(tabId, frameId);
+      return;
     }
+    let frames: number[] = [0];
+    try {
+      frames = await platform.listFrames(tabId);
+    } catch {
+      // The tab is gone, or its frames cannot be listed: the top frame is the one left to try.
+    }
+    await Promise.all(frames.map((frame) => clearFrameHighlight(tabId, frame)));
   }
 
   /** A frame without the script has nothing drawn, so nothing is injected to clear it. */
