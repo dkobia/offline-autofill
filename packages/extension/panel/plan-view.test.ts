@@ -9,6 +9,8 @@ import {
   modelErrorText,
   nothingFitsText,
   parseChoiceValue,
+  highlightNeeded,
+  isEdited,
   planRows,
   rowTag,
   scanSummary,
@@ -100,6 +102,18 @@ describe("planRows", () => {
     expect(shownValue(editor, "TX")).toBe("TX");
     expect(shownValue({ kind: "text", type: "text" }, "Ada")).toBe("Ada");
     expect(shownValue(undefined, "Ada")).toBe("Ada");
+  });
+
+  it("outlines a row again only when it changes, or now wants scrolling", () => {
+    const shown = { tabId: 7, ref: "#a", scrolled: false };
+    expect(highlightNeeded(null, 7, "#a", false)).toBe(true);
+    expect(highlightNeeded(shown, 7, "#a", false)).toBe(false);
+    expect(highlightNeeded(shown, 7, "#a", true)).toBe(true);
+    expect(highlightNeeded({ ...shown, scrolled: true }, 7, "#a", true)).toBe(false);
+    expect(highlightNeeded(shown, 7, "#b", false)).toBe(true);
+    expect(highlightNeeded(shown, 8, "#a", false)).toBe(true);
+    expect(isEdited("Ada", "Ada")).toBe(false);
+    expect(isEdited("Augusta", "Ada")).toBe(true);
   });
 
   it("names skips for uploads", () => {

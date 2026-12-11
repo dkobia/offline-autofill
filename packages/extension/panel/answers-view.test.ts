@@ -1,6 +1,6 @@
 import type { AnswerCandidate } from "@offline-autofill/core";
 import { describe, expect, it } from "vitest";
-import { answerRows, captureSummary, plannedValues, readAnswersErrorText, saveAnswersButtonText, savedText, targetTag } from "./answers-view";
+import { answerRows, captureSummary, plannedValues, readAnswersErrorText, saveAnswersButtonText, savedText, targetTag, writtenAfterFill } from "./answers-view";
 
 function candidate(partial: Partial<AnswerCandidate>): AnswerCandidate {
   return { ref: "#x", label: "Q", question: "Q", value: "A", multiline: false, target: { kind: "answer" }, ...partial };
@@ -80,6 +80,21 @@ describe("plannedValues", () => {
     ]);
     // An unticked row or a failed write is not in the filled set, so the user's own value in that field is offered.
     expect(plannedValues(plan, new Set(["#city"]))).toEqual([{ ref: "#city", value: "London" }]);
+  });
+
+  it("notes what a fill wrote that differs from the plan, and drops the note when the plan is written again", () => {
+    const choicePlan = {
+      ...plan,
+      assignments: plan.assignments.map((a) => (a.ref === "#degree" ? { ...a, editor: { kind: "choice" as const, options: [{ value: "ma", label: "Master's degree" }, { value: "ba", label: "Bachelor's degree" }] } } : a)),
+    };
+    const first = writtenAfterFill(new Map(), choicePlan, [{ ref: "#first", value: "Augusta Ada" }, { ref: "#degree", value: "ba" }, { ref: "#city", value: "London" }], ["#first", "#degree", "#city"]);
+    expect(first).toEqual(new Map([["#first", "Augusta Ada"], ["#degree", "Bachelor's degree"]]));
+    // Not written (a failed write): the note stays as it was.
+    expect(writtenAfterFill(first, choicePlan, [{ ref: "#first", value: "Ada" }], [])).toEqual(first);
+    // Written again with the plan's value: the note goes.
+    expect(writtenAfterFill(first, choicePlan, [{ ref: "#first", value: "Ada" }], ["#first"])).toEqual(new Map([["#degree", "Bachelor's degree"]]));
+    // An upload carries no value.
+    expect(writtenAfterFill(first, choicePlan, [{ ref: "#cv" }], ["#cv"])).toEqual(first);
   });
 
   it("names what the fill wrote when the user edited the value in review", () => {

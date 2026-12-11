@@ -37,6 +37,14 @@ describe("highlighting a review row's control", () => {
     expect(highlightTarget(document, "#missing")).toBeUndefined();
   });
 
+  it("outlines nothing when no box is found on the way up", () => {
+    const document = parseDocument(FORM);
+    withBoxes(document, []);
+    expect(highlightTarget(document, "#first")).toBeUndefined();
+    expect(showHighlight(document, "#first")).toBe(false);
+    expect(overlays(document)).toHaveLength(0);
+  });
+
   it("draws one outline over the control, out of the page's way, and replaces it on the next", () => {
     const document = parseDocument(FORM);
     withBoxes(document, ["first", "auth", "drop"]);

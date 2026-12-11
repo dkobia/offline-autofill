@@ -494,45 +494,65 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     }
   }
 
-  /** Sends to one frame's content script, injecting it first when the frame predates the extension load. */
-  /** The frame of each tab whose page shows an outline, so it is cleared where it was drawn. */
+  /**
+   * The frame of each tab whose page shows an outline, set before the frame
+   * is asked, so a clear that arrives meanwhile knows where to go.
+   */
   const highlighted = new Map<number, number>();
+  /** The latest highlight or clear asked for each tab: a slower, earlier one must not leave its outline behind. */
+  const highlightTurn = new Map<number, number>();
+  let highlightCount = 0;
 
   /**
    * Outlines a review row's control in its frame. An outline in another
-   * frame of the tab is cleared first, so the page shows one at a time.
+   * frame of the tab is cleared first, so the page shows one at a time; a
+   * request overtaken by a later highlight or clear takes back what it drew.
    */
   async function highlightField(tabId: number, ref: string, scroll: boolean): Promise<HighlightResponse> {
     if (typeof ref !== "string" || !Number.isInteger(tabId)) {
       return { found: false };
     }
+    const turn = ++highlightCount;
+    highlightTurn.set(tabId, turn);
     const { frameId, ref: local } = splitRef(ref);
     const previous = highlighted.get(tabId);
     if (previous !== undefined && previous !== frameId) {
-      await clearPageHighlight(tabId);
-    }
-    const answer = await askFrame<HighlightResponse>(tabId, frameId, { type: "highlight", ref: local, scroll });
-    if (answer?.found !== true) {
-      return { found: false };
+      await clearFrameHighlight(tabId, previous);
     }
     highlighted.set(tabId, frameId);
-    return { found: true };
+    const answer = await askFrame<HighlightResponse>(tabId, frameId, { type: "highlight", ref: local, scroll });
+    const found = answer?.found === true;
+    if (highlightTurn.get(tabId) !== turn) {
+      // Overtaken. A later highlight in this frame replaces this outline itself; otherwise nothing will.
+      if (found && highlighted.get(tabId) !== frameId) await clearFrameHighlight(tabId, frameId);
+      return { found: false };
+    }
+    if (!found) {
+      highlighted.delete(tabId);
+    }
+    return { found };
   }
 
-  /** Clears the tab's outline; a frame without the script has none to clear, so nothing is injected. */
+  /** Clears the tab's outline, and outruns any highlight still on its way. */
   async function clearPageHighlight(tabId: number): Promise<void> {
+    highlightTurn.set(tabId, ++highlightCount);
     const frameId = highlighted.get(tabId);
     highlighted.delete(tabId);
-    if (frameId === undefined) {
-      return;
+    if (frameId !== undefined) {
+      await clearFrameHighlight(tabId, frameId);
     }
+  }
+
+  /** A frame without the script has nothing drawn, so nothing is injected to clear it. */
+  async function clearFrameHighlight(tabId: number, frameId: number): Promise<void> {
     try {
       await platform.sendTabMessage(tabId, { type: "clear-highlight" }, frameId);
     } catch {
-      // The frame is gone or never loaded the script: nothing is drawn there.
+      // The frame is gone or never loaded the script.
     }
   }
 
+  /** Sends to one frame's content script, injecting it first when the frame predates the extension load. */
   async function askFrame<T>(tabId: number, frameId: number, request: ContentRequest): Promise<T | undefined> {
     try {
       return (await platform.sendTabMessage(tabId, request, frameId)) as T;

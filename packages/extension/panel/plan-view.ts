@@ -32,6 +32,26 @@ export interface EntryOption {
   value: string;
 }
 
+/** What the page outlines now: the row's ref, on which tab, and whether it was scrolled to. */
+export interface Highlighted {
+  tabId: number;
+  ref: string;
+  scrolled: boolean;
+}
+
+/**
+ * Whether a row's pointer or focus needs a new outline: not for the row
+ * already outlined, unless it now asks to scroll and was not scrolled to.
+ */
+export function highlightNeeded(current: Highlighted | null, tabId: number, ref: string, scroll: boolean): boolean {
+  return !current || current.tabId !== tabId || current.ref !== ref || (scroll && !current.scrolled);
+}
+
+/** Whether a row's value differs from what the plan (or the entry the user picked) puts there. */
+export function isEdited(value: string, planned: string): boolean {
+  return value !== planned;
+}
+
 /** The tag a row shows: "edited" once the user changed its value, its source otherwise. */
 export function rowTag(tag: string, edited: boolean): string {
   return edited ? "edited" : tag;

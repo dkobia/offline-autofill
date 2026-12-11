@@ -24,6 +24,8 @@ const shown = new WeakMap<Document, () => void>();
  * What a ref's outline goes around: a radio's group (the ref names its
  * first radio), or, for a control with no box of its own (a file input
  * hidden behind a styled button), its nearest ancestor that has one.
+ * Undefined when nothing on the way has a box (a collapsed section): an
+ * outline there would sit at the corner of the page, over nothing.
  */
 export function highlightTarget(document: Document, ref: string): Element | undefined {
   const element = resolveRef(document, ref);
@@ -32,7 +34,7 @@ export function highlightTarget(document: Document, ref: string): Element | unde
   }
   if (element.tagName === "INPUT" && element.getAttribute("type")?.toLowerCase() === "radio") {
     const group = element.closest("fieldset, [role=radiogroup]");
-    if (group) {
+    if (group && hasBox(group)) {
       return group;
     }
   }
@@ -41,7 +43,7 @@ export function highlightTarget(document: Document, ref: string): Element | unde
       return node;
     }
   }
-  return element;
+  return undefined;
 }
 
 function hasBox(element: Element): boolean {

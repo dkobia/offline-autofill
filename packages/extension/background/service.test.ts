@@ -132,6 +132,10 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
           reads.count += 1;
           return collectAnswers(target);
         case "highlight":
+          // linkedom lays nothing out; a browser gives every rendered element a box.
+          for (const element of target.querySelectorAll("*")) {
+            Object.defineProperty(element, "getBoundingClientRect", { configurable: true, value: () => ({ top: 0, left: 0, right: 10, bottom: 10, width: 10, height: 10 }) });
+          }
           return { found: showHighlight(target, request.ref, { scroll: request.scroll }) };
         case "clear-highlight":
           clearHighlight(target);
@@ -1396,6 +1400,22 @@ describe("highlighting a review row's control", () => {
     // Nothing was drawn, so clearing asks no frame.
     await h.send({ type: "clear-highlight", tabId: 7 });
     expect(sent).toHaveLength(1);
+  });
+
+  it("leaves no outline when a clear overtakes a highlight still on its way", async () => {
+    const h = harness(page);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const original = h.platform.sendTabMessage;
+    h.platform.sendTabMessage = async (tabId, message, frameId) => {
+      if ((message as ContentRequest).type === "highlight") await gate;
+      return original(tabId, message, frameId);
+    };
+    const pending = h.send({ type: "highlight-field", tabId: 7, ref: "#code", scroll: false });
+    await h.send({ type: "clear-highlight", tabId: 7 });
+    release();
+    expect(await pending).toEqual({ found: false });
+    expect(outlined(h.document)).toBe(0);
   });
 
   it("finds nothing in a frame that does not answer", async () => {

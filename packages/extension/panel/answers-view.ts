@@ -3,6 +3,7 @@
 // every outcome is unit tested. Mirrors plan-view.ts: a row per field, a
 // tag saying where it goes, ticked by default, the user unticks.
 
+import { shownValue } from "./plan-view";
 import {
   fieldSpec,
   sectionSpec,
@@ -102,6 +103,34 @@ export function readAnswersErrorText(response: Extract<ReadAnswersResponse, { ok
  * own value in place; none of those may hide what the user typed. A value
  * the user edited in review is what was written, so `written` names it.
  */
+/**
+ * What the fill wrote where it differs from the plan, as the user sees it,
+ * after a fill: an edited or switched value is noted, and a row filled
+ * again with the planned value drops its note, so the page's value is
+ * never mistaken for the user's own.
+ */
+export function writtenAfterFill(
+  written: ReadonlyMap<string, string>,
+  plan: FillPlan,
+  sent: readonly { ref: string; value?: string }[],
+  filled: readonly string[],
+): Map<string, string> {
+  const next = new Map(written);
+  for (const ref of filled) {
+    const assignment = plan.assignments.find((candidate) => candidate.ref === ref);
+    const value = sent.find((request) => request.ref === ref)?.value;
+    if (!assignment || value === undefined) {
+      continue;
+    }
+    if (value === assignment.value) {
+      next.delete(ref);
+    } else {
+      next.set(ref, shownValue(assignment.editor, value));
+    }
+  }
+  return next;
+}
+
 export function plannedValues(plan: FillPlan, filled: ReadonlySet<string>, written: ReadonlyMap<string, string> = new Map()): PlannedValue[] {
   return plan.assignments
     .filter((assignment) => filled.has(assignment.ref))
