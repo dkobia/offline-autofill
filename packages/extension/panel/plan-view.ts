@@ -256,9 +256,10 @@ export function fillSummary(outcome: FillOutcome, fileRefs: ReadonlySet<string> 
   return `${capitalize(didText(filledFields, filledFiles))}, ${outcome.failed.length} couldn’t be written.`;
 }
 
-export function fillButtonText(fields: number, files = 0): string {
+/** `emptied`: ticked rows the user emptied in review, which fill nothing. */
+export function fillButtonText(fields: number, files = 0, emptied = 0): string {
   if (fields + files === 0) {
-    return "Nothing selected";
+    return emptied > 0 ? "Nothing to fill" : "Nothing selected";
   }
   const parts: string[] = [];
   if (fields > 0) {

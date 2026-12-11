@@ -182,6 +182,8 @@ describe("summaries", () => {
       "Filled 1 field and attached 1 file, 1 couldn’t be written.",
     );
     expect(fillButtonText(0)).toBe("Nothing selected");
+    expect(fillButtonText(0, 0, 2)).toBe("Nothing to fill");
+    expect(fillButtonText(1, 0, 2)).toBe("Fill 1 field");
     expect(fillButtonText(3)).toBe("Fill 3 fields");
     expect(fillButtonText(0, 1)).toBe("Attach 1 file");
     expect(fillButtonText(2, 1)).toBe("Fill 2 fields, attach 1 file");

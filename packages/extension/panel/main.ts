@@ -991,20 +991,23 @@ function detailsList(summaryText: string, items: { text: string; ref?: string }[
 }
 
 /** The ticked rows, and which of them are files. */
-function selectedRefs(): { refs: Set<string>; files: Set<string> } {
+function selectedRefs(): { refs: Set<string>; files: Set<string>; emptied: number } {
   const refs = new Set<string>();
   const files = new Set<string>();
+  let emptied = 0;
   for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
     // A ticked row emptied in review fills nothing, so it is not counted or sent.
     const control = el.planOutput.querySelector<ValueControl>(`.plan-edit[data-ref="${CSS.escape(box.dataset.ref!)}"]`);
-    if (box.checked && control?.value !== "") {
+    if (box.checked && control?.value === "") {
+      emptied++;
+    } else if (box.checked) {
       refs.add(box.dataset.ref!);
       if (box.dataset.file) {
         files.add(box.dataset.ref!);
       }
     }
   }
-  return { refs, files };
+  return { refs, files, emptied };
 }
 
 /** The document chosen for an upload row: the select's value when there is one, else the planned document. */
@@ -1022,8 +1025,8 @@ function updateFillButton(): void {
   if (!button) {
     return;
   }
-  const { refs, files } = selectedRefs();
-  button.textContent = fillButtonText(refs.size - files.size, files.size);
+  const { refs, files, emptied } = selectedRefs();
+  button.textContent = fillButtonText(refs.size - files.size, files.size, emptied);
   button.dataset.idle = String(refs.size === 0);
   button.disabled = actionDisabled(state, refs.size === 0);
 }
