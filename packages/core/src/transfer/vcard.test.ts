@@ -60,6 +60,45 @@ describe("vCard", () => {
     expect(profile.employment).toEqual([{ employer: "Analytical Engines" }]);
   });
 
+  it("takes only web addresses as links, and from X-SOCIALPROFILE only LinkedIn and GitHub", () => {
+    const text = [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "N:Ashby;Rowan;;;",
+      "X-SOCIALPROFILE;type=twitter:https://twitter.com/rowanashby",
+      "X-SOCIALPROFILE;type=facebook:https://facebook.com/rowan.ashby",
+      "X-SOCIALPROFILE;type=twitter:x-apple:rowanashby",
+      "X-SOCIALPROFILE;type=github;x-user=rowanashby:x-apple:rowanashby",
+      "X-SOCIALPROFILE;type=linkedin:https://www.linkedin.com/in/rowan-ashby",
+      "URL:x-apple:rowanashby",
+      "URL:tel:+442079460321",
+      "URL:rowanashby.example",
+      "END:VCARD",
+    ].join("\n");
+    expect(fromVCard(text).contact).toEqual({
+      github: "https://github.com/rowanashby",
+      linkedin: "https://www.linkedin.com/in/rowan-ashby",
+    });
+    // A Twitter or Facebook page is not the person's website either.
+    const social = fromVCard("BEGIN:VCARD\nVERSION:3.0\nX-SOCIALPROFILE:https://twitter.com/rowanashby\nURL:https://rowanashby.example\nEND:VCARD");
+    expect(social.contact).toEqual({ website: "https://rowanashby.example" });
+  });
+
+  it("keeps an escaped comma inside a name, a street line, or an employer", () => {
+    const text = [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "N:Ashby\\, Jr.;Rowan;Ellery,Jane;;",
+      "ADR:;;27 Quillon Lane\\, Unit 4,Rear entrance;London;;N1 9GU;UK",
+      "ORG:Halden\\, Brook & Co;Maps",
+      "END:VCARD",
+    ].join("\n");
+    const profile = fromVCard(text);
+    expect(profile.identity).toEqual({ firstName: "Rowan", middleName: "Ellery Jane", lastName: "Ashby, Jr." });
+    expect(profile.address).toEqual([{ line1: "27 Quillon Lane, Unit 4", line2: "Rear entrance", city: "London", postalCode: "N1 9GU", country: "UK" }]);
+    expect(profile.employment).toEqual([{ employer: "Halden, Brook & Co" }]);
+  });
+
   it("gives an empty profile for a card with nothing the profile keeps, or no card at all", () => {
     expect(fromVCard("BEGIN:VCARD\nVERSION:4.0\nNOTE:hello\nEND:VCARD")).toEqual(emptyProfile());
     expect(fromVCard("not a card")).toEqual(emptyProfile());

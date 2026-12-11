@@ -226,6 +226,11 @@ export function applyImport(current: Profile, chosen: readonly ImportItem[]): { 
           outcome.changed += 1;
           break;
         }
+        if (typeof item.current === "string") {
+          // Reviewed as a change to an answer that has since been deleted: the deletion stands.
+          outcome.skipped += 1;
+          break;
+        }
         const id = newAnswerId(taken);
         taken.add(id);
         const saved: SavedAnswer = { id, question, answer };

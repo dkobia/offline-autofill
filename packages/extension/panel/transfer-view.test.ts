@@ -1,6 +1,7 @@
 import type { BackupDocument, ImportItem } from "@offline-autofill/core";
 import { describe, expect, it } from "vitest";
 import {
+  appliedStatus,
   exportDoneText,
   exportErrorField,
   exportFormView,
@@ -64,6 +65,8 @@ describe("export form", () => {
   it("says where the file went and what opening it takes", () => {
     expect(exportDoneText("offline-autofill-2026-12-11.json", true)).toBe("Saved offline-autofill-2026-12-11.json. Importing it needs its passphrase, which isn’t stored anywhere.");
     expect(exportDoneText("offline-autofill-2026-12-11.json", false)).toContain("anyone with it can read it");
+    expect(exportDoneText("b.json", false, 1)).toBe("Saved b.json. Keep it somewhere safe: anyone with it can read it. 1 document couldn’t be read and was left out.");
+    expect(exportDoneText("b.json", true, 2)).toMatch(/ 2 documents couldn’t be read and were left out\.$/);
   });
 });
 
@@ -149,6 +152,20 @@ describe("import review", () => {
   it("says what an import did, as the background counted it", () => {
     expect(importedText({ added: 3, changed: 1, skipped: 0, documents: 0 })).toBe("Imported 4 items.");
     expect(importedText({ added: 1, changed: 0, skipped: 0, documents: 2 })).toBe("Imported 1 item and 2 documents.");
+  });
+
+  it("says what landed after an import, then what went wrong after the profile was written", () => {
+    const outcome = { added: 2, changed: 0, skipped: 0, documents: 0 };
+    expect(appliedStatus({ outcome })).toEqual({ text: "Imported 2 items.", tone: "ok" });
+    expect(appliedStatus({ outcome, error: "Couldn’t store the documents: quota exceeded" })).toEqual({
+      text: "Imported 2 items. Couldn’t store the documents: quota exceeded",
+      tone: "error",
+    });
+    expect(appliedStatus({ outcome, lockedAfterProfile: true })).toEqual({ text: "Imported 2 items. Then the extension locked: unlock to see your profile.", tone: "error" });
+    // With documents chosen, the background's own sentence says what to do.
+    expect(appliedStatus({ outcome, lockedAfterProfile: true, error: "The documents weren’t stored, because the extension locked. Unlock and import them again." }).text).toBe(
+      "Imported 2 items. The documents weren’t stored, because the extension locked. Unlock and import them again.",
+    );
     expect(importedText({ added: 0, changed: 0, skipped: 0, documents: 1 })).toBe("Imported 1 document.");
     expect(importedText({ added: 0, changed: 0, skipped: 2, documents: 0 })).toBe("Nothing was imported. 2 items had changed since the review or were already there, and were left alone.");
     expect(importedText({ added: 2, changed: 0, skipped: 1, documents: 0 })).toBe("Imported 2 items. 1 item had changed since the review or was already there, and was left alone.");

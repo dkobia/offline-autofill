@@ -4,7 +4,8 @@
 // an ImportError with a code the panel places and a sentence it shows.
 
 import type { Profile } from "../profile/schema";
-import { ImportError, MAX_BACKUP_BYTES, isBackupFile, isProtectedBackup, openBackup, type BackupDocument, type RefusedDocument } from "./backup";
+import type { IterationRange } from "../vault/crypto";
+import { ImportError, MAX_BACKUP_BYTES, utf8ByteLength, isBackupFile, isProtectedBackup, openBackup, type BackupDocument, type RefusedDocument } from "./backup";
 import { fromJsonResume, isJsonResume } from "./json-resume";
 import { fromVCard, isVCard } from "./vcard";
 
@@ -27,12 +28,12 @@ export type DetectedImport =
   | { source: "vcard"; text: string };
 
 /**
- * Recognizes a file by its content. A file over the cap is refused before
- * it is parsed; JSON that is neither a backup nor a JSON Resume is not
+ * Recognizes a file by its content. A file over the cap (in UTF-8 bytes, as
+ * the panel and the export count it) is refused before it is parsed; JSON that is neither a backup nor a JSON Resume is not
  * recognized; a ".json" that is not even JSON is damaged.
  */
 export function detectImport(text: string, fileName: string): DetectedImport {
-  if (text.length > MAX_BACKUP_BYTES) {
+  if (utf8ByteLength(text) > MAX_BACKUP_BYTES) {
     throw new ImportError("too-large");
   }
   if (isVCard(text)) {
@@ -54,11 +55,11 @@ export function detectImport(text: string, fileName: string): DetectedImport {
 }
 
 /** Reads a file into what it holds; a protected backup needs its passphrase. Throws ImportError. */
-export async function readImport(text: string, fileName: string, passphrase?: string): Promise<ImportedData> {
+export async function readImport(text: string, fileName: string, passphrase?: string, iterations?: IterationRange): Promise<ImportedData> {
   const detected = detectImport(text, fileName);
   switch (detected.source) {
     case "backup": {
-      const opened = await openBackup(detected.file, passphrase);
+      const opened = await openBackup(detected.file, passphrase, iterations);
       return { source: "backup", profile: opened.profile, documents: opened.documents, refused: opened.refused };
     }
     case "json-resume":

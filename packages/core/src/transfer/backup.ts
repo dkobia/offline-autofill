@@ -10,7 +10,17 @@
 
 import { MAX_DOCUMENT_BYTES, base64ByteLength, normalizeDocuments, type StoredDocument } from "../documents/store";
 import { normalizeProfile, type Profile } from "../profile/schema";
-import { PBKDF2_ITERATIONS, WrongPassphrase, isBase64, isPassphraseSealed, openWithPassphrase, sealWithPassphrase, type PassphraseSealed } from "../vault/crypto";
+import {
+  PBKDF2_ITERATIONS,
+  SEALED_ITERATIONS,
+  WrongPassphrase,
+  isBase64,
+  isPassphraseSealed,
+  openWithPassphrase,
+  sealWithPassphrase,
+  type IterationRange,
+  type PassphraseSealed,
+} from "../vault/crypto";
 
 export const BACKUP_FORMAT = "offline-autofill-backup";
 export const BACKUP_VERSION = 1;
@@ -20,6 +30,30 @@ export const BACKUP_VERSION = 1;
  * file that import would refuse to read.
  */
 export const MAX_BACKUP_BYTES = 60 * 1024 * 1024;
+
+/**
+ * A text's size in UTF-8 bytes, as a file on disk holds it: the unit the cap
+ * is in, wherever it is checked (the picked file, the text read from it, the
+ * file an export writes). Counted without encoding, so a large text costs
+ * no copy; a lone surrogate counts as the replacement character it becomes.
+ */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length && (text.charCodeAt(index + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4;
+      index++;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
 /** Binds a protected backup's ciphertext to its purpose. */
 const BACKUP_PURPOSE = `${BACKUP_FORMAT}:${BACKUP_VERSION}`;
 const KDF = "PBKDF2-SHA256";
@@ -119,8 +153,8 @@ export function isProtectedBackup(value: unknown): boolean {
  * Opens a parsed backup: checks its version, unseals it with the passphrase
  * when it is protected, and normalizes what it holds. Throws ImportError.
  */
-export async function openBackup(file: unknown, passphrase?: string): Promise<OpenedBackup> {
-  const plain = isProtectedBackup(file) ? await unseal(checkVersion(file), passphrase) : checkVersion(file);
+export async function openBackup(file: unknown, passphrase?: string, iterations: IterationRange = SEALED_ITERATIONS): Promise<OpenedBackup> {
+  const plain = isProtectedBackup(file) ? await unseal(checkVersion(file), passphrase, iterations) : checkVersion(file);
   return readPlain(plain);
 }
 
@@ -138,9 +172,10 @@ function checkVersion(file: unknown): Record<string, unknown> {
   return record;
 }
 
-async function unseal(file: Record<string, unknown>, passphrase: string | undefined): Promise<Record<string, unknown>> {
+async function unseal(file: Record<string, unknown>, passphrase: string | undefined, iterations: IterationRange): Promise<Record<string, unknown>> {
   const sealed = file.protected as Record<string, unknown> | null;
-  if (typeof sealed !== "object" || sealed === null || sealed.kdf !== KDF || !isPassphraseSealed(sealed)) {
+  // An iteration count outside the range is damage, refused before any key work.
+  if (typeof sealed !== "object" || sealed === null || sealed.kdf !== KDF || !isPassphraseSealed(sealed, iterations)) {
     throw new ImportError("damaged");
   }
   if (passphrase === undefined || passphrase === "") {
@@ -148,7 +183,7 @@ async function unseal(file: Record<string, unknown>, passphrase: string | undefi
   }
   let text: string;
   try {
-    text = await openWithPassphrase(sealed, passphrase, BACKUP_PURPOSE);
+    text = await openWithPassphrase(sealed, passphrase, BACKUP_PURPOSE, iterations);
   } catch (error) {
     throw new ImportError(error instanceof WrongPassphrase ? "wrong-passphrase" : "damaged");
   }
@@ -180,7 +215,11 @@ function readPlain(file: Record<string, unknown>): OpenedBackup {
 /**
  * Documents with their bytes, coerced like stored ones: the size is what the
  * bytes say, never what the file claims; bytes over the cap, missing, or not
- * base64 are refused with a reason; duplicate ids are dropped.
+ * base64 are refused with a reason. A file's ids mean little here (an
+ * import gives every document a new one): an entry that repeats an id, or
+ * has none, takes its place in the file as its id, so two entries that share
+ * an id are two documents, told apart by their bytes; the same file twice is
+ * caught where documents are compared (`sameDocument`).
  */
 export function normalizeBackupDocuments(raw: unknown): { documents: BackupDocument[]; refused: RefusedDocument[] } {
   const documents: BackupDocument[] = [];
@@ -189,7 +228,7 @@ export function normalizeBackupDocuments(raw: unknown): { documents: BackupDocum
     return { documents, refused };
   }
   const seen = new Set<string>();
-  for (const entry of raw) {
+  for (const [index, entry] of raw.entries()) {
     const input = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
     const named = typeof input.fileName === "string" && input.fileName.trim() !== "" ? input.fileName.replace(/\s+/g, " ").trim().slice(0, 255) : "A document";
     const data = typeof input.data === "string" ? input.data : "";
@@ -202,15 +241,14 @@ export function normalizeBackupDocuments(raw: unknown): { documents: BackupDocum
       refused.push({ fileName: named, reason: "too-large" });
       continue;
     }
-    const [document] = normalizeDocuments([{ ...input, size }]);
+    const given = typeof input.id === "string" ? input.id.trim().slice(0, 64) : "";
+    const id = given !== "" && !seen.has(given) ? given : `document-${index}`;
+    seen.add(id);
+    const [document] = normalizeDocuments([{ ...input, id, size }]);
     if (!document) {
       refused.push({ fileName: named, reason: "damaged" });
       continue;
     }
-    if (seen.has(document.id)) {
-      continue;
-    }
-    seen.add(document.id);
     documents.push({ ...document, data });
   }
   return { documents, refused };

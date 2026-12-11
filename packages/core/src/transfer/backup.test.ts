@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { MAX_DOCUMENT_BYTES } from "../documents/store";
-import { FIXTURE_PASSPHRASE, transferFixture } from "../fixtures.test-util";
+import { FIXTURE_ITERATIONS, FIXTURE_PASSPHRASE, transferFixture } from "../fixtures.test-util";
 import { normalizeProfile } from "../profile/schema";
-import { BACKUP_FORMAT, ImportError, buildBackup, isProtectedBackup, normalizeBackupDocuments, openBackup, sealBackup, serializeBackup, type BackupDocument } from "./backup";
+import {
+  BACKUP_FORMAT,
+  ImportError,
+  buildBackup,
+  isProtectedBackup,
+  normalizeBackupDocuments,
+  openBackup,
+  sealBackup,
+  serializeBackup,
+  utf8ByteLength,
+  type BackupDocument,
+} from "./backup";
 
 const FAST = 1_000;
 
@@ -49,15 +60,15 @@ describe("backup files", () => {
     for (const secret of ['"Ada"', "Lovelace", "example.com", "cv.pdf", pdf.data, "exportedAt", "a passphrase"]) {
       expect(text).not.toContain(secret);
     }
-    expect(await failure(openBackup(sealed))).toBe("needs-passphrase");
-    expect(await failure(openBackup(sealed, ""))).toBe("needs-passphrase");
-    expect(await failure(openBackup(sealed, "not the passphrase"))).toBe("wrong-passphrase");
-    expect((await openBackup(JSON.parse(text), "a passphrase")).profile).toEqual(profile);
+    expect(await failure(openBackup(sealed, undefined, FIXTURE_ITERATIONS))).toBe("needs-passphrase");
+    expect(await failure(openBackup(sealed, "", FIXTURE_ITERATIONS))).toBe("needs-passphrase");
+    expect(await failure(openBackup(sealed, "not the passphrase", FIXTURE_ITERATIONS))).toBe("wrong-passphrase");
+    expect((await openBackup(JSON.parse(text), "a passphrase", FIXTURE_ITERATIONS)).profile).toEqual(profile);
   });
 
   it("opens the committed fixtures, plain and protected, to the same contents", async () => {
     const plain = await openBackup(JSON.parse(transferFixture("backup.json")));
-    const opened = await openBackup(JSON.parse(transferFixture("backup-protected.json")), FIXTURE_PASSPHRASE);
+    const opened = await openBackup(JSON.parse(transferFixture("backup-protected.json")), FIXTURE_PASSPHRASE, FIXTURE_ITERATIONS);
     expect(opened).toEqual(plain);
     expect(plain.profile.identity).toMatchObject({ firstName: "Rowan", dateOfBirth: "1987-02-14" });
     expect(plain.profile.answers).toHaveLength(2);
@@ -87,7 +98,6 @@ describe("backup files", () => {
       { ...pdf, id: "d2", fileName: "huge.pdf", data: big },
       { ...pdf, id: "d3", fileName: "broken.pdf", data: "not base64!" },
       { ...pdf, id: "d4", fileName: "", data: btoa("x") },
-      { ...pdf, id: "d1", fileName: "again.pdf" },
       "junk",
     ]);
     expect(documents).toEqual([pdf]);
@@ -99,6 +109,42 @@ describe("backup files", () => {
     ]);
   });
 
+  it("keeps two documents that share an id, told apart later by their bytes, and gives one without an id its place", () => {
+    const other = { ...pdf, fileName: "cover.pdf", data: btoa("%PDF-1.4 other") };
+    const { id: _none, ...anonymous } = { ...pdf, fileName: "notes.pdf" };
+    const { documents, refused } = normalizeBackupDocuments([pdf, other, anonymous]);
+    expect(refused).toEqual([]);
+    expect(documents.map((document) => [document.id, document.fileName])).toEqual([
+      ["d1", "cv.pdf"],
+      ["document-1", "cover.pdf"],
+      ["document-2", "notes.pdf"],
+    ]);
+    expect(documents[1]!.data).toBe(other.data);
+  });
+
+  it("refuses an iteration count far from the vault's as damage, before any key work", async () => {
+    const sealed = await sealBackup(buildBackup(profile, undefined, ""), "a passphrase", FAST);
+    // Outside tests, the few iterations sealed here are refused, and so is a count that would stall the worker.
+    expect(await failure(openBackup(sealed, "a passphrase"))).toBe("damaged");
+    const started = Date.now();
+    expect(await failure(openBackup({ ...sealed, protected: { ...sealed.protected, iterations: 10_000_000 } }, "a passphrase"))).toBe("damaged");
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it("counts a text's size in UTF-8 bytes, as a file holds it", () => {
+    expect(utf8ByteLength("")).toBe(0);
+    expect(utf8ByteLength("abc")).toBe(3);
+    expect(utf8ByteLength("é")).toBe(2);
+    expect(utf8ByteLength("£85,000")).toBe(8);
+    expect(utf8ByteLength("中")).toBe(3);
+    expect(utf8ByteLength("😀")).toBe(4);
+    // A lone surrogate becomes the replacement character, three bytes.
+    expect(utf8ByteLength("\ud800")).toBe(3);
+    for (const text of ["Rowan Ashby", "Zürich · 東京 · 😀", "a\ud800b"]) {
+      expect(utf8ByteLength(text)).toBe(new TextEncoder().encode(text).length);
+    }
+  });
+
   it("tells what is wrong with a file that is not a backup this version reads", async () => {
     expect(await failure(openBackup({ basics: {} }))).toBe("unrecognized");
     expect(await failure(openBackup({ format: BACKUP_FORMAT, version: 2, profile: {} }))).toBe("newer-version");
@@ -107,13 +153,13 @@ describe("backup files", () => {
     expect(await failure(openBackup({ format: BACKUP_FORMAT, version: 1, profile: {}, documents: {} }))).toBe("damaged");
     expect(await failure(openBackup({ format: BACKUP_FORMAT, version: 1, protected: { kdf: "PBKDF2-SHA256" } }, "x"))).toBe("damaged");
     const sealed = await sealBackup(buildBackup(profile, undefined, ""), "a passphrase", FAST);
-    expect(await failure(openBackup({ ...sealed, protected: { ...sealed.protected, kdf: "scrypt" } }, "a passphrase"))).toBe("damaged");
+    expect(await failure(openBackup({ ...sealed, protected: { ...sealed.protected, kdf: "scrypt" } }, "a passphrase", FIXTURE_ITERATIONS))).toBe("damaged");
   });
 
   it("refuses a protected backup sealed inside another", async () => {
     const inner = await sealBackup(buildBackup(profile, undefined, ""), "a passphrase", FAST);
     const outer = await sealBackup(inner as never, "a passphrase", FAST);
-    expect(await failure(openBackup(outer, "a passphrase"))).toBe("damaged");
+    expect(await failure(openBackup(outer, "a passphrase", FIXTURE_ITERATIONS))).toBe("damaged");
   });
 
   it("says each failure in words that name the next step, never the file's content", () => {

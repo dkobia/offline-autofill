@@ -106,10 +106,12 @@ With a scan on screen, the answers must come from the page that was scanned (its
 
 Backup and import (`transfer/`) move the profile between browsers and start one from a file, on request only and never through a model.
 `export-profile` reads the profile (and the documents, only when the user ticks them) through the Vault and returns a file the panel saves with a Blob and an `<a download>`: plain JSON (`buildBackup`), or, with "Protect with a passphrase" (on by default while encryption is on), sealed whole by `sealBackup` with AES-GCM under a key PBKDF2-SHA256 derives from the export passphrase (`vault/crypto.ts`, the format and version as additional authenticated data).
-An export larger than an import would accept (`MAX_BACKUP_BYTES`, 60 MB, under the browser's message limit) is refused, never written.
+An export larger than an import would accept (`MAX_BACKUP_BYTES`, 60 MB in UTF-8 bytes, under the browser's message limit) is refused, never written; a document whose bytes cannot be read or would be refused on import is left out, and the answer counts it (`leftOut`).
 `read-import` detects the file (`detectImport`: a backup, plain or protected, a JSON Resume, or a vCard, first card only), reads it into the profile's own shape (`normalizeProfile`; months `YYYY-MM`, the birth date `YYYY-MM-DD`, a date with no month dropped rather than invented), and answers `proposeImport`'s items: a single field to add or change (both shown), a repeating entry to add unless one already covers it, a saved answer by its question, a document unless one with the same name, size, and bytes is stored.
 The background holds nothing between the two steps; the panel shows the review and sends back what the user ticked.
-`apply-import` runs `applyImport` under the profile lock, applying an item only while what it was proposed against still holds (a field still holds the value shown, an entry is still missing), so repeating entries are added and never overwrite; then it stores the ticked documents under the document lock through the intent and orphan protocol, with new ids.
+`apply-import` runs `applyImport` under the profile lock, applying an item only while what it was proposed against still holds (a field still holds the value shown, an entry is still missing), so repeating entries are added and never overwrite (an answer deleted since the review stays deleted); then it stores the ticked documents under the document lock through the intent and orphan protocol, with new ids.
+Once the profile is written the answer is `ok` whatever the documents do: a failure among them is its `error`, and a lock landing between the two is `lockedAfterProfile`, which the panel meets as a lock, its unlock reading the merged profile back.
+A file's document ids mean nothing: documents are told apart by name, size, and bytes.
 
 ## Invariants
 
@@ -148,6 +150,7 @@ The background holds nothing between the two steps; the panel shows the review a
   An imported file never reaches a model or a prompt, and the parsers (`transfer/`) are rules-only and hand-written.
   An export passphrase is never stored, logged, or put in an error, like the vault's; it travels only in the panel's message to the background, which uses it for that one file.
   A wrong one is told only by the decryption failing.
+  The iteration count comes from the file, so only counts near the vault's (`SEALED_ITERATIONS`, 100,000 to 1,200,000) are opened; any other is damage, refused before any key work.
   Export and import are protected requests: while locked they answer `{ locked: true }`, and the panel refuses both while the editor holds unsaved changes.
 - Blocked fields are never filled and never offered to the model: passwords, one-time codes, payment cards, bank accounts, government identifiers (`forms/sensitivity.ts`).
   Signals only escalate; page markup cannot launder a sensitive field into a harmless one.
@@ -211,8 +214,9 @@ The background holds nothing between the two steps; the panel shows the review a
   The fake has session storage and a clock (`clock.now`), and the background runs with few PBKDF2 iterations; the "encryption at rest" block asserts on the raw fake storage that no value, document name, document byte, remembered site, or passphrase is stored while encryption is on.
   A migration started while a save's write is held (`migrateDuringSave`) proves the locks hold: without them the migration writes the old record back; failing writes (`failWrites`) cover the retry and the unfinished migration finished at the next use.
   Ciphertext is random base64 and now and then holds a short word, so a search for a secret skips sealed values or quotes the word as JSON holds it.
-  The "backup and import" block covers the export (plain, protected, too large, a weak passphrase), the round trip into another harness through review, JSON Resume and vCard proposals, the error codes, duplicate and damaged documents, a document store that fails after the profile merged, imports racing other profile writes, and an import into an encrypted store; no engine is called in any of it.
+  The "backup and import" block covers the export (plain, protected, too large, a weak passphrase), the round trip into another harness through review, JSON Resume and vCard proposals, the error codes, duplicate and damaged documents, a document store that fails or throws after the profile merged, a lock landing between the profile and the documents, documents left out of an export, imports racing other profile writes, and an import into an encrypted store; no engine is called in any of it.
   `core/src/transfer/` is tested against the authored samples in `fixtures/transfer/` (a JSON Resume, vCard 3.0 and 4.0, a plain and a protected backup; see its README), never a real person's file.
+  The protected sample and the tests seal with 1,000 iterations, so they open with `FIXTURE_ITERATIONS`, and the background with `vaultIterations` widens its range to match.
   `background/vault.test.ts` covers the Vault alone (auto-lock, `status` and `locksAt`, the lock-versus-read race, half-migrated stores, resuming without counting a use), and `core/src/vault/crypto.test.ts` the crypto.
   The fake tab can have subframes (`frames`, a fixture per frame id) and frames that never answer (`deadFrames`); the "frames" block covers a form embedded in a frame, a page split across frames, and a dead frame.
   `fixtures/screening-questions.html` is the capture fixture; `answered.test-util.ts` fills it in the way a person would (live values, not attributes).

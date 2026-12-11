@@ -28,11 +28,14 @@ import {
   MAX_DOCUMENT_BYTES,
   MIN_PASSPHRASE_LENGTH,
   PBKDF2_ITERATIONS,
+  SEALED_ITERATIONS,
+  type IterationRange,
   ImportError,
   applyAnswers,
   applyImport,
   buildBackup,
   normalizeBackupDocuments,
+  utf8ByteLength,
   passphraseAcceptable,
   proposeImport,
   readImport,
@@ -179,6 +182,15 @@ export interface BackgroundDeps {
 
 export function startBackground({ platform, createEngine, summaryTimeoutMs = SUMMARY_TIMEOUT_MS, now, vaultIterations }: BackgroundDeps): void {
   const clock = now ?? Date.now;
+  /**
+   * The iteration counts a protected backup may name: near the vault's own,
+   * widened only by the few iterations tests seal with, so the background
+   * can read back what it exports.
+   */
+  const backupIterations: IterationRange =
+    vaultIterations === undefined
+      ? SEALED_ITERATIONS
+      : { min: Math.min(vaultIterations, SEALED_ITERATIONS.min), max: Math.max(vaultIterations, SEALED_ITERATIONS.max) };
   platform.initPanelBehavior();
 
   /** A fresh install uses the browser's built-in model where there is one; a saved choice is kept as saved. */
@@ -662,10 +674,6 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     return `offline-autofill-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}.json`;
   }
 
-  function utf8Bytes(content: string): number {
-    return new TextEncoder().encode(content).length;
-  }
-
   /**
    * The stored profile, and the documents with their bytes when asked, as a
    * backup file's text: sealed under the passphrase when one is given, which
@@ -678,6 +686,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       return { ok: false, error: "weak-passphrase", message: `Use at least ${MIN_PASSPHRASE_LENGTH} characters.` };
     }
     const exportedAt = new Date(clock()).toISOString();
+    let leftOut = 0;
     const backup = await withProfileLock(() =>
       includeDocuments
         ? withDocumentLock(async () => {
@@ -685,8 +694,12 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
             const documents: BackupDocument[] = [];
             for (const document of await loadDocuments()) {
               const data = await vault.read(documentDataKey(document.id));
-              if (typeof data === "string" && data !== "") {
+              // Judged as an import would judge it: bytes missing, damaged, or over the cap are left out, and said so.
+              const { documents: readable } = normalizeBackupDocuments([{ ...document, data }]);
+              if (typeof data === "string" && readable.length === 1) {
                 documents.push({ ...document, data });
+              } else {
+                leftOut += 1;
               }
             }
             return buildBackup(profile, documents, exportedAt);
@@ -701,14 +714,14 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         : `This backup is over ${MAX_BACKUP_BYTES / 1024 / 1024} MB, too big to import again.`,
     });
     // The plain text is checked first, so no passphrase work is spent on a file that cannot be written.
-    if (utf8Bytes(serializeBackup(backup)) > MAX_BACKUP_BYTES) {
+    if (utf8ByteLength(serializeBackup(backup)) > MAX_BACKUP_BYTES) {
       return tooLarge();
     }
     const text = serializeBackup(passphrase === undefined ? backup : await sealBackup(backup, passphrase, vaultIterations ?? PBKDF2_ITERATIONS));
-    if (utf8Bytes(text) > MAX_BACKUP_BYTES) {
+    if (utf8ByteLength(text) > MAX_BACKUP_BYTES) {
       return tooLarge();
     }
-    return { ok: true, fileName: backupFileName(), text };
+    return { ok: true, fileName: backupFileName(), text, ...(leftOut > 0 ? { leftOut } : {}) };
   }
 
   /**
@@ -733,7 +746,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   async function readImportFile(content: string, fileName: string, passphrase: string | undefined): Promise<ReadImportResponse> {
     let imported: ImportedData;
     try {
-      imported = await readImport(content, fileName, passphrase);
+      imported = await readImport(content, fileName, passphrase, backupIterations);
     } catch (error) {
       if (error instanceof ImportError) {
         return { ok: false, error: error.code, message: error.message };
@@ -751,6 +764,9 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
    * (taken after it, as everywhere). The profile is written first, in one
    * write; the documents follow through the intent protocol, so a failure
    * among them leaves no bytes without an entry and the profile as merged.
+   * Once the profile is written, nothing after it may turn the answer into a
+   * failure: the panel would show the old profile, and a retry would find
+   * every profile item already there.
    */
   function applyImportItems(chosen: ImportItem[]): Promise<ApplyImportResponse> {
     const documents = chosen.filter((item) => typeof item === "object" && item !== null && item.kind === "document").map((item) => (item as Extract<ImportItem, { kind: "document" }>).document);
@@ -764,20 +780,42 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
           return { ok: false, error: "storage", message: `Couldn’t save the import: ${errorText(error)}` };
         }
       }
-      if (documents.length === 0) {
-        return { ok: true, profile, documents: await loadDocuments(), outcome: { ...outcome, documents: 0 } };
+      const merged = { ...outcome, documents: 0 };
+      try {
+        if (documents.length === 0) {
+          return { ok: true, profile, documents: await loadDocuments(), outcome: merged };
+        }
+        const stored = await withDocumentLock(() => importDocuments(documents));
+        const response: ApplyImportResponse = {
+          ok: true,
+          profile,
+          documents: stored.documents,
+          outcome: { ...outcome, documents: stored.added, skipped: outcome.skipped + stored.skipped },
+        };
+        if (stored.error) {
+          response.error = stored.error;
+        }
+        return response;
+      } catch (error) {
+        if (outcome.added + outcome.changed === 0) {
+          // Nothing was written: the request failed as a whole, a lock included.
+          rethrowLocked(error);
+          return { ok: false, error: "storage", message: `Couldn’t store the documents: ${errorText(error)}` };
+        }
+        if (error instanceof VaultLocked) {
+          const response: ApplyImportResponse = { ok: true, profile, outcome: merged, lockedAfterProfile: true };
+          if (documents.length > 0) {
+            response.error = "The documents weren’t stored, because the extension locked. Unlock and import them again.";
+          }
+          return response;
+        }
+        return {
+          ok: true,
+          profile,
+          outcome: merged,
+          error: documents.length > 0 ? `Couldn’t store the documents: ${errorText(error)}` : `Couldn’t read the documents back: ${errorText(error)}`,
+        };
       }
-      const stored = await withDocumentLock(() => importDocuments(documents));
-      const response: ApplyImportResponse = {
-        ok: true,
-        profile,
-        documents: stored.documents,
-        outcome: { ...outcome, documents: stored.added, skipped: outcome.skipped + stored.skipped },
-      };
-      if (stored.error) {
-        response.error = stored.error;
-      }
-      return response;
     });
   }
 

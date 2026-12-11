@@ -122,6 +122,15 @@ describe("applyImport", () => {
     expect(outcome.skipped).toBe(5);
   });
 
+  it("leaves an answer deleted since the review deleted, rather than adding back what was reviewed as a change", () => {
+    const change = items.find((item) => item.kind === "answer" && item.current !== undefined);
+    expect(change).toMatchObject({ kind: "answer", question: "Desired salary" });
+    const deleted = normalizeProfile({ ...current, answers: current.answers.filter((saved) => saved.question !== "Desired salary") });
+    const { profile, outcome } = applyImport(deleted, [change!]);
+    expect(profile.answers.some((saved) => saved.question === "Desired salary")).toBe(false);
+    expect(outcome).toEqual({ added: 0, changed: 0, skipped: 1 });
+  });
+
   it("checks what comes back from the panel: no derived, unknown, or repeating key as a field, no blank, nothing outside the vocabulary", () => {
     const forged = [
       { id: "a", kind: "field", key: "identity.fullName", value: "X Y" },

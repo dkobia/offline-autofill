@@ -1,11 +1,12 @@
 // vCard 3.0 and 4.0 (.vcf) into the profile: FN or N as the name, EMAIL,
-// TEL, ADR (each an address), URL (sorted to LinkedIn, GitHub, or a
-// website), BDAY as the date of birth, and ORG with TITLE as one job. The
+// TEL, ADR (each an address), URL (web addresses only, sorted to LinkedIn,
+// GitHub, or a website), X-SOCIALPROFILE (LinkedIn and GitHub only), BDAY
+// as the date of birth, and ORG with TITLE as one job. The
 // first card of the file only. Hand-written: line unfolding, parameters
 // (quoted ones included), escapes, and structured values.
 
 import { normalizeProfile, type Profile, type SectionValues } from "../profile/schema";
-import { dayOf, linkKind, splitName } from "./shape";
+import { dayOf, isWebUrl, linkKind, profileLinkFor, splitName } from "./shape";
 
 interface Property {
   name: string;
@@ -92,8 +93,8 @@ function unescape(value: string): string {
   return value.replace(/\\([nN,;:\\])/g, (_, char: string) => (char === "n" || char === "N" ? "\n" : char));
 }
 
-/** A structured value's components (N, ADR, ORG): split at unescaped semicolons, then unescaped. */
-function components(value: string): string[] {
+/** A raw value split at its unescaped separators; the parts keep their escapes, so `\\,` and `\\;` stay characters, not breaks. */
+function splitEscaped(value: string, separator: ";" | ","): string[] {
   const parts: string[] = [];
   let current = "";
   for (let index = 0; index < value.length; index++) {
@@ -101,7 +102,7 @@ function components(value: string): string[] {
     if (char === "\\" && index + 1 < value.length) {
       current += char + value[index + 1];
       index++;
-    } else if (char === ";") {
+    } else if (char === separator) {
       parts.push(current);
       current = "";
     } else {
@@ -109,16 +110,24 @@ function components(value: string): string[] {
     }
   }
   parts.push(current);
-  return parts.map((part) => unescape(part).trim());
+  return parts;
 }
 
-/** A component that lists values ("Ada,Augusta") as one, spaced. */
+/** A structured value's components (N, ADR, ORG), still escaped: a component may be a comma list, split before its escapes are undone. */
+function components(value: string): string[] {
+  return splitEscaped(value, ";");
+}
+
+/** A component's values ("Ada,Augusta"), split at unescaped commas and then unescaped. */
+function listValues(component: string | undefined): string[] {
+  return splitEscaped(component ?? "", ",")
+    .map((part) => unescape(part).trim())
+    .filter((part) => part !== "");
+}
+
+/** A component that lists values as one, spaced ("Ada Augusta"); an escaped comma stays ("Smith, Jr."). */
 function listText(component: string | undefined): string {
-  return (component ?? "")
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part !== "")
-    .join(" ");
+  return listValues(component).join(" ");
 }
 
 /** The first card's properties, preferred ones first and otherwise in the file's order. */
@@ -183,18 +192,40 @@ export function fromVCard(text: string): Profile {
   set(contact, "email", email ? unescape(email.value).replace(/^mailto:/i, "") : undefined);
   const tel = first("TEL");
   set(contact, "phone", tel ? unescape(tel.value).replace(/^tel:/i, "") : undefined);
-  // Apple's address book keeps profile links as X-SOCIALPROFILE; they sort like any URL.
-  for (const property of [...all("URL"), ...all("X-SOCIALPROFILE")]) {
+  // A URL is a web address or nothing: a `tel:` or a note is no website.
+  for (const property of all("URL")) {
     const url = unescape(property.value).trim();
-    if (url !== "") {
+    if (isWebUrl(url)) {
       set(contact, linkKind(url), url);
+    }
+  }
+  // Apple's address book keeps every network's profile as X-SOCIALPROFILE
+  // (Twitter, Facebook, `x-apple:jdoe`): only LinkedIn and GitHub are
+  // profile keys, told by the address's host, or by the type when the
+  // value is a user name.
+  for (const property of all("X-SOCIALPROFILE")) {
+    const value = unescape(property.value).trim();
+    if (isWebUrl(value)) {
+      const kind = linkKind(value);
+      if (kind !== "website") {
+        set(contact, kind, value);
+      }
+      continue;
+    }
+    const types = property.params.get("TYPE") ?? [];
+    const kind = types.includes("linkedin") ? "linkedin" : types.includes("github") ? "github" : undefined;
+    const username = property.params.get("X-USER")?.[0] ?? value.replace(/^x-apple:/i, "");
+    if (kind) {
+      set(contact, kind, profileLinkFor(kind, username));
     }
   }
 
   const address = all("ADR").map((adr) => {
-    const [pobox, extended, street, locality, region, code, country] = components(adr.value);
-    const lines = (street ?? "")
-      .split(/\n|,/)
+    const raw = components(adr.value);
+    const [pobox, extended, , locality, region, code, country] = raw.map((part) => unescape(part).trim());
+    // The street may list its lines with commas (4.0) or line breaks; an escaped comma stays inside its line.
+    const lines = listValues(raw[2])
+      .flatMap((line) => line.split("\n"))
       .map((line) => line.trim())
       .filter((line) => line !== "");
     const entry: SectionValues = {};
@@ -212,7 +243,7 @@ export function fromVCard(text: string): Profile {
   const title = first("TITLE");
   if (org || title) {
     const entry: SectionValues = {};
-    set(entry, "employer", org ? components(org.value)[0] : undefined);
+    set(entry, "employer", org ? unescape(components(org.value)[0]!).trim() : undefined);
     set(entry, "title", title ? unescape(title.value) : undefined);
     employment.push(entry);
   }

@@ -47,9 +47,11 @@
     - Export and import are protected requests that go through the Vault and answer `{ locked: true }` while locked; the panel drops a review, a picked file, and any passphrase typed on a lock or an erase, and never paints an answer sent before one.
     - An export includes documents only when the user ticks them, is protected by default while encryption is on, and says plainly when it is not ("Anyone with this file can read your profile").
       A protected file is sealed with `vault/crypto.ts` (AES-GCM, PBKDF2-SHA256); the export passphrase is never stored, logged, or put in an error, and its field is emptied as it is sent.
-      No file larger than an import accepts is ever written.
+      No file larger than an import accepts is ever written, and a document left out of an export is counted and said.
+      A protected file naming an iteration count outside `SEALED_ITERATIONS` is refused as damaged before any key derivation.
     - `read-import` only proposes and holds nothing; `apply-import` writes only the ticked items, re-checked under the profile lock against what was shown, so an entry is added and never overwrites, and a field changes only if it still holds the value the review showed.
       Documents are stored through the intent and orphan protocol under the document lock, deduplicated by name, size, and bytes.
+      Once the profile is written, the answer is `ok` with the merged profile, whatever happens to the documents after it.
     - The parsers (`transfer/`) are hand-written and rules-only, read only the profile's vocabulary, and shape dates as the profile stores them; nothing imported reaches a prompt.
     - Export and import are refused while the profile editor holds unsaved changes.
     - Samples in `fixtures/transfer/` are authored, never a real person's file.

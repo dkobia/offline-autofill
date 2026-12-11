@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FIXTURE_PASSPHRASE, transferFixture } from "../fixtures.test-util";
+import { FIXTURE_ITERATIONS, FIXTURE_PASSPHRASE, transferFixture } from "../fixtures.test-util";
 import { ImportError, MAX_BACKUP_BYTES } from "./backup";
 import { detectImport, readImport } from "./detect";
 
@@ -30,6 +30,13 @@ describe("detectImport", () => {
     expect(code(() => detectImport('{"name":"x"}', "other.json"))).toBe("unrecognized");
     expect(code(() => detectImport("[1,2]", "list.json"))).toBe("unrecognized");
   });
+
+  it("measures the cap in UTF-8 bytes, as the panel and the export do, not in characters", () => {
+    // Fewer characters than the cap, more bytes: refused, as the file on disk would be.
+    const accented = "é".repeat(MAX_BACKUP_BYTES / 2 + 1);
+    expect(accented.length).toBeLessThan(MAX_BACKUP_BYTES);
+    expect(code(() => detectImport(accented, "big.json"))).toBe("too-large");
+  });
 });
 
 describe("readImport", () => {
@@ -43,8 +50,8 @@ describe("readImport", () => {
 
   it("asks for a protected backup's passphrase, and opens it with the right one", async () => {
     const text = transferFixture("backup-protected.json");
-    await expect(readImport(text, "b.json")).rejects.toMatchObject({ code: "needs-passphrase" });
-    await expect(readImport(text, "b.json", "wrong passphrase")).rejects.toMatchObject({ code: "wrong-passphrase" });
-    expect((await readImport(text, "b.json", FIXTURE_PASSPHRASE)).profile.identity).toMatchObject({ firstName: "Rowan" });
+    await expect(readImport(text, "b.json", undefined, FIXTURE_ITERATIONS)).rejects.toMatchObject({ code: "needs-passphrase" });
+    await expect(readImport(text, "b.json", "wrong passphrase", FIXTURE_ITERATIONS)).rejects.toMatchObject({ code: "wrong-passphrase" });
+    expect((await readImport(text, "b.json", FIXTURE_PASSPHRASE, FIXTURE_ITERATIONS)).profile.identity).toMatchObject({ firstName: "Rowan" });
   });
 });

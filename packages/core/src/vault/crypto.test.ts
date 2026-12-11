@@ -9,6 +9,7 @@ import {
   isBase64,
   isEnvelope,
   isPassphraseSealed,
+  SEALED_ITERATIONS,
   isVaultRecord,
   openRecord,
   openWithPassphrase,
@@ -139,15 +140,17 @@ describe("vault crypto", () => {
 
 describe("passphrase sealing (backups)", () => {
   const text = JSON.stringify(profile);
+  /** These tests seal with FAST iterations; opening outside tests accepts only counts near the vault's. */
+  const range = { min: FAST, max: SEALED_ITERATIONS.max };
 
   it("seals a text under a passphrase and opens it with the same passphrase and purpose only", async () => {
     const sealed = await sealWithPassphrase(text, "correct horse", "purpose:1", FAST);
-    expect(isPassphraseSealed(sealed)).toBe(true);
+    expect(isPassphraseSealed(sealed, range)).toBe(true);
     expect(sealed.iterations).toBe(FAST);
     expect(JSON.stringify(sealed)).not.toContain("example.com");
-    expect(await openWithPassphrase(sealed, "correct horse", "purpose:1")).toBe(text);
-    await expect(openWithPassphrase(sealed, "wrong horse", "purpose:1")).rejects.toBeInstanceOf(WrongPassphrase);
-    await expect(openWithPassphrase(sealed, "correct horse", "purpose:2")).rejects.toBeInstanceOf(WrongPassphrase);
+    expect(await openWithPassphrase(sealed, "correct horse", "purpose:1", range)).toBe(text);
+    await expect(openWithPassphrase(sealed, "wrong horse", "purpose:1", range)).rejects.toBeInstanceOf(WrongPassphrase);
+    await expect(openWithPassphrase(sealed, "correct horse", "purpose:2", range)).rejects.toBeInstanceOf(WrongPassphrase);
   });
 
   it("uses a fresh salt and IV every time", async () => {
@@ -166,7 +169,19 @@ describe("passphrase sealing (backups)", () => {
   it("refuses an altered text as it refuses a wrong passphrase", async () => {
     const sealed = await sealWithPassphrase(text, "correct horse", "p", FAST);
     const flipped = sealed.data.startsWith("A") ? `B${sealed.data.slice(1)}` : `A${sealed.data.slice(1)}`;
-    await expect(openWithPassphrase({ ...sealed, data: flipped }, "correct horse", "p")).rejects.toBeInstanceOf(WrongPassphrase);
+    await expect(openWithPassphrase({ ...sealed, data: flipped }, "correct horse", "p", range)).rejects.toBeInstanceOf(WrongPassphrase);
+  });
+
+  it("accepts only iteration counts near the vault's own, so a crafted file cannot stall the worker", async () => {
+    const sealed = await sealWithPassphrase(text, "correct horse", "p", FAST);
+    expect(SEALED_ITERATIONS).toEqual({ min: 100_000, max: 2 * PBKDF2_ITERATIONS });
+    // By default (outside tests), the few iterations these tests seal with are refused, and so are millions.
+    expect(isPassphraseSealed(sealed)).toBe(false);
+    expect(isPassphraseSealed({ ...sealed, iterations: PBKDF2_ITERATIONS })).toBe(true);
+    expect(isPassphraseSealed({ ...sealed, iterations: 2 * PBKDF2_ITERATIONS + 1 })).toBe(false);
+    expect(isPassphraseSealed({ ...sealed, iterations: 10_000_000 })).toBe(false);
+    expect(isPassphraseSealed({ ...sealed, iterations: 99_999 })).toBe(false);
+    await expect(openWithPassphrase({ ...sealed, iterations: 10_000_000 }, "correct horse", "p")).rejects.toBeInstanceOf(TypeError);
   });
 
   it("checks base64 by a scan that takes a document's length", () => {
@@ -183,11 +198,12 @@ describe("passphrase sealing (backups)", () => {
 
   it("tells malformed sealed data apart before any decoding", async () => {
     const sealed = await sealWithPassphrase(text, "correct horse", "p", FAST);
-    expect(isPassphraseSealed({ ...sealed, salt: "AAAA" })).toBe(false);
+    expect(isPassphraseSealed({ ...sealed, salt: "AAAA" }, range)).toBe(false);
     expect(isPassphraseSealed({ ...sealed, iv: "not base64!" })).toBe(false);
     expect(isPassphraseSealed({ ...sealed, iterations: 0 })).toBe(false);
     expect(isPassphraseSealed({ ...sealed, data: "" })).toBe(false);
     expect(isPassphraseSealed(null)).toBe(false);
-    await expect(openWithPassphrase({ ...sealed, iterations: 1.5 }, "correct horse", "p")).rejects.toBeInstanceOf(TypeError);
+    expect(isPassphraseSealed(sealed, range)).toBe(true);
+    await expect(openWithPassphrase({ ...sealed, iterations: 1.5 }, "correct horse", "p", range)).rejects.toBeInstanceOf(TypeError);
   });
 });

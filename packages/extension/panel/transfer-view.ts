@@ -64,10 +64,14 @@ export function exportErrorField(error: ExportErrorCode): "passphrase" | null {
   return error === "weak-passphrase" ? "passphrase" : null;
 }
 
-export function exportDoneText(fileName: string, protect: boolean): string {
-  return protect
+export function exportDoneText(fileName: string, protect: boolean, leftOut = 0): string {
+  const saved = protect
     ? `Saved ${fileName}. Importing it needs its passphrase, which isn’t stored anywhere.`
     : `Saved ${fileName}. Keep it somewhere safe: anyone with it can read it.`;
+  if (leftOut === 0) {
+    return saved;
+  }
+  return `${saved} ${leftOut === 1 ? "1 document couldn’t be read and was" : `${leftOut} documents couldn’t be read and were`} left out.`;
 }
 
 /** Why a picked file is refused before it is read, or null. */
@@ -225,6 +229,27 @@ export function importSummary(source: ImportSource, items: readonly ImportItem[]
 export function nothingToImportText(refused: readonly RefusedDocument[]): string {
   const left = refusedText(refused);
   return left ? `${NOTHING_TO_IMPORT} ${left}` : NOTHING_TO_IMPORT;
+}
+
+/**
+ * The status line after an import the background answered `ok`: what was
+ * imported, then anything that went wrong after the profile was written (the
+ * documents not stored, or the extension locking between the two).
+ */
+export function appliedStatus(applied: {
+  outcome: ImportOutcome & { documents: number };
+  error?: string;
+  lockedAfterProfile?: true;
+}): { text: string; tone: "ok" | "error" } {
+  const done = importedText(applied.outcome);
+  if (applied.error) {
+    return { text: `${done} ${applied.error}`, tone: "error" };
+  }
+  if (applied.lockedAfterProfile) {
+    // The profile part landed; the unlock shows it.
+    return { text: `${done} Then the extension locked: unlock to see your profile.`, tone: "error" };
+  }
+  return { text: done, tone: "ok" };
 }
 
 /** After an import: what changed, as the background counted it. */

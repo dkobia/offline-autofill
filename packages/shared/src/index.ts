@@ -222,7 +222,10 @@ export interface LockedResponse {
 export type ExportErrorCode = "weak-passphrase" | "too-large" | "storage";
 
 /** A backup file to save: its name and its text. Never stored by the extension. */
-export type ExportProfileResponse = { ok: true; fileName: string; text: string } | { ok: false; error: ExportErrorCode; message: string };
+/** `leftOut` counts the documents whose bytes could not be read or would be refused on import, so the file goes without them. */
+export type ExportProfileResponse =
+  | { ok: true; fileName: string; text: string; leftOut?: number }
+  | { ok: false; error: ExportErrorCode; message: string };
 
 /**
  * What a file would do to the profile, item by item, for the user to tick.
@@ -233,11 +236,22 @@ export type ReadImportResponse =
   | { ok: false; error: ImportErrorCode; message: string };
 
 /**
- * The profile and documents after an import, and what changed; `error` says
- * why chosen documents were not stored when the profile part was.
+ * The profile and documents after an import, and what changed. Once the
+ * profile is written the answer is `ok`, whatever happens to the documents
+ * after it: `error` says why chosen documents were not stored, `documents`
+ * is absent when the stored list could not be read back, and
+ * `lockedAfterProfile` says the extension locked between the two, so the
+ * panel meets the lock (and its unlock reads the merged profile back).
  */
 export type ApplyImportResponse =
-  | { ok: true; profile: Profile; documents: StoredDocument[]; outcome: ImportOutcome & { documents: number }; error?: string }
+  | {
+      ok: true;
+      profile: Profile;
+      documents?: StoredDocument[];
+      outcome: ImportOutcome & { documents: number };
+      error?: string;
+      lockedAfterProfile?: true;
+    }
   | { ok: false; error: "storage"; message: string };
 
 /** A value the fill plan assigned to a field, as the panel remembers it. */

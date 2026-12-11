@@ -1097,6 +1097,89 @@ describe("backup and import", () => {
     expect(h.storage.get(DOCUMENT_ORPHANS_KEY)).toEqual([]);
   });
 
+  it("answers ok with the merged profile when storing the documents throws after the profile was written", async () => {
+    const source = await stocked();
+    const file = await exported(source, { includeDocuments: true });
+    const h = harness("contact-form.html");
+    const read = await proposal(h, { text: file.text, fileName: file.fileName });
+    // The orphan list cannot be read: the document step throws (in the sweep) rather than answering.
+    const get = h.platform.getSetting;
+    h.platform.getSetting = async (key, fallback) => {
+      if (key === DOCUMENT_ORPHANS_KEY) throw new Error("storage busy");
+      return get(key, fallback);
+    };
+    const applied = (await h.send({ type: "apply-import", chosen: read.items })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true, profile: { identity: { firstName: "Ada", lastName: "Lovelace" } }, outcome: { documents: 0 } });
+    expect(applied.ok && applied.error).toMatch(/^Couldn’t store the documents/);
+    expect(applied.ok && "documents" in applied).toBe(false);
+    expect((h.storage.get(PROFILE_KEY) as { identity: unknown }).identity).toEqual({ firstName: "Ada", lastName: "Lovelace" });
+    expect([...h.storage.keys()].filter((key) => key.startsWith("document:"))).toEqual([]);
+    // A retry finds the profile part already there, and only the documents left to do.
+    h.platform.getSetting = get;
+    const again = await proposal(h, { text: file.text, fileName: file.fileName });
+    expect(again.items.map((item) => item.kind)).toEqual(["document"]);
+  });
+
+  it("answers ok and says it locked when the lock lands between the profile and the documents, and the unlock shows the merged profile", async () => {
+    const source = await stocked();
+    const file = await exported(source, { includeDocuments: true });
+    const h = harness("contact-form.html");
+    await h.send({ type: "vault-enable", passphrase: "correct horse" });
+    const read = await proposal(h, { text: file.text, fileName: file.fileName });
+    const write = h.platform.setSetting;
+    h.platform.setSetting = async (key, value) => {
+      await write(key, value);
+      if (key === PROFILE_KEY) {
+        // The lock lands as soon as the profile is written.
+        h.session.delete(VAULT_SESSION_KEY);
+      }
+    };
+    const applied = (await h.send({ type: "apply-import", chosen: read.items })) as ApplyImportResponse;
+    expect(applied).toMatchObject({ ok: true, lockedAfterProfile: true, outcome: { documents: 0 } });
+    expect(applied.ok && applied.error).toMatch(/locked/);
+    expect(applied.ok && "documents" in applied).toBe(false);
+    h.platform.setSetting = write;
+    expect(await h.send({ type: "get-profile" })).toEqual({ locked: true });
+    await h.send({ type: "vault-unlock", passphrase: "correct horse" });
+    const { profile: stored } = (await h.send({ type: "get-profile" })) as GetProfileResponse;
+    expect(stored.identity).toMatchObject({ firstName: "Ada", lastName: "Lovelace" });
+    expect(await h.send({ type: "list-documents" })).toMatchObject({ documents: [] });
+  });
+
+  it("answers locked, not ok, when the lock lands before anything was written", async () => {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-profile", profile });
+    await h.send({ type: "vault-enable", passphrase: "correct horse" });
+    const read = await proposal(h, { text: transferFixture("backup.json"), fileName: "backup.json" });
+    // Only the document is chosen, so the profile is not written; the lock lands at the documents.
+    const chosen = read.items.filter((item) => item.kind === "document");
+    expect(chosen).toHaveLength(1);
+    const get = h.platform.getSetting;
+    h.platform.getSetting = async (key, fallback) => {
+      if (key === DOCUMENT_ORPHANS_KEY) h.session.delete(VAULT_SESSION_KEY);
+      return get(key, fallback);
+    };
+    expect(await h.send({ type: "apply-import", chosen })).toEqual({ locked: true });
+  });
+
+  it("leaves out a document whose bytes are missing or damaged, and says how many", async () => {
+    const h = await stocked();
+    const second = (await h.send({ type: "add-document", document: { ...cv, fileName: "cover.pdf", kind: "cover-letter" } })) as AddDocumentResponse;
+    if (!second.ok) throw new Error(second.message);
+    const keys = [...h.storage.keys()].filter((key) => key.startsWith("document:"));
+    expect(keys).toHaveLength(2);
+    h.storage.delete(keys[0]!);
+    const one = await exported(h, { includeDocuments: true });
+    expect(one.leftOut).toBe(1);
+    expect((JSON.parse(one.text) as { documents: unknown[] }).documents).toHaveLength(1);
+    h.storage.set(keys[1]!, "not base64!");
+    const none = await exported(h, { includeDocuments: true });
+    expect(none.leftOut).toBe(2);
+    expect((JSON.parse(none.text) as { documents: unknown[] }).documents).toEqual([]);
+    // Without documents, nothing is left out.
+    expect("leftOut" in (await exported(h, { includeDocuments: false }))).toBe(false);
+  });
+
   it("serializes imports with every other profile write, so two at once both land", async () => {
     const h = harness("contact-form.html");
     await h.send({ type: "save-profile", profile });

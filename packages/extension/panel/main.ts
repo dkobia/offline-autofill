@@ -108,7 +108,7 @@ import {
   importFileProblem,
   importGroups,
   importSummary,
-  importedText,
+  appliedStatus,
   nothingToImportText,
   protectByDefault,
   unsavedText,
@@ -1834,7 +1834,8 @@ async function runExport(): Promise<void> {
   }
   saveFile(response.fileName, response.text);
   closeExport();
-  showStatus(el.transferStatus, exportDoneText(response.fileName, protect), "ok");
+  // A document left out is worth the warning color: the file is not the whole backup it was asked for.
+  showStatus(el.transferStatus, exportDoneText(response.fileName, protect, response.leftOut ?? 0), (response.leftOut ?? 0) > 0 ? "error" : "ok");
   el.exportButton.focus();
 }
 
@@ -2089,6 +2090,13 @@ async function runApplyImport(): Promise<void> {
     showStatus(el.transferStatus, RETRY_AFTER_UNLOCK, "error");
     return;
   }
+  if (response?.ok && response.lockedAfterProfile) {
+    // The profile was merged, then the extension locked: meet the lock (which
+    // drops the review), say what landed, and let the unlock read it back.
+    meetLock(sent);
+    showStatus(el.transferStatus, appliedStatus(response).text, "error");
+    return;
+  }
   if (!answerApplies(sent, protectedGen, vaultState) || importReview !== review) {
     // A lock, an erase, or a reload came in between: this answer is about data no longer on screen.
     return;
@@ -2103,15 +2111,14 @@ async function runApplyImport(): Promise<void> {
   profile = normalizeProfile(response.profile);
   state = profileClean(state);
   renderProfile();
-  documents = normalizeDocuments(response.documents);
-  renderDocuments();
-  leaveImport();
-  const done = importedText(response.outcome);
-  if (response.error) {
-    showStatus(el.transferStatus, `${done} ${response.error}`, "error");
-  } else {
-    showStatus(el.transferStatus, done, "ok");
+  if (response.documents) {
+    // Absent when the stored list could not be read back: what is shown stays.
+    documents = normalizeDocuments(response.documents);
+    renderDocuments();
   }
+  leaveImport();
+  const status = appliedStatus(response);
+  showStatus(el.transferStatus, status.text, status.tone);
   focusStatus(el.transferStatus);
 }
 

@@ -202,15 +202,29 @@ export interface PassphraseSealed {
 }
 
 /** Well-formed passphrase-sealed data: iterations in range, a salt and an IV of the right size, and base64 data at least a GCM tag long. */
-export function isPassphraseSealed(value: unknown): value is PassphraseSealed {
+/** The PBKDF2 iteration counts a sealed file may name. */
+export interface IterationRange {
+  min: number;
+  max: number;
+}
+
+/**
+ * Near the vault's own count, and nothing else: the count comes from the
+ * file, so a crafted one could otherwise make the key derivation run for
+ * minutes, or derive a key with next to no work. Tests that seal with few
+ * iterations open with a range of their own.
+ */
+export const SEALED_ITERATIONS: IterationRange = { min: 100_000, max: 2 * PBKDF2_ITERATIONS };
+
+export function isPassphraseSealed(value: unknown, iterations: IterationRange = SEALED_ITERATIONS): value is PassphraseSealed {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   const sealed = value as Record<string, unknown>;
   return (
     Number.isInteger(sealed.iterations) &&
-    (sealed.iterations as number) >= 1 &&
-    (sealed.iterations as number) <= MAX_ITERATIONS &&
+    (sealed.iterations as number) >= Math.max(1, iterations.min) &&
+    (sealed.iterations as number) <= Math.min(MAX_ITERATIONS, iterations.max) &&
     isBase64Of(sealed.salt, SALT_BYTES) &&
     isBase64Of(sealed.iv, IV_BYTES) &&
     typeof sealed.data === "string" &&
@@ -235,8 +249,13 @@ export async function sealWithPassphrase(text: string, passphrase: string, purpo
  * The text a passphrase opens. Throws WrongPassphrase when it does not:
  * GCM cannot tell a wrong passphrase from altered data, and neither can this.
  */
-export async function openWithPassphrase(sealed: PassphraseSealed, passphrase: string, purpose: string): Promise<string> {
-  if (!isPassphraseSealed(sealed)) {
+export async function openWithPassphrase(
+  sealed: PassphraseSealed,
+  passphrase: string,
+  purpose: string,
+  iterations: IterationRange = SEALED_ITERATIONS,
+): Promise<string> {
+  if (!isPassphraseSealed(sealed, iterations)) {
     throw new TypeError("Not passphrase-sealed data.");
   }
   const key = await deriveKek(passphrase, fromBase64(sealed.salt), sealed.iterations);
