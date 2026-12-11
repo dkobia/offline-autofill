@@ -133,6 +133,16 @@ describe("the same entry, told by its identity", () => {
     expect(applyImport(moved, items).profile.address).toEqual([{ line1: "1 Other Road", city: "Leeds" }, { line1: "27 Quillon Lane", city: "London", postalCode: "N1 9GU" }]);
   });
 
+  it("still fills in an entry an earlier, more telling set now matches", () => {
+    const stored = normalizeProfile({ address: [{ line1: "1 High Street", city: "London" }] });
+    const items = proposeImport(stored, { profile: normalizeProfile({ address: [{ line1: "1 High Street", city: "London", postalCode: "N1 1AA", region: "Greater London" }] }), documents: [] });
+    expect(items).toEqual([{ id: "fill:address:0", kind: "fill", section: "address", match: { line1: "1 High Street", city: "London" }, values: { postalCode: "N1 1AA", region: "Greater London" } }]);
+    // Another panel saved the postal code before Import: street and postal code now match, and the region still lands.
+    const since = normalizeProfile({ address: [{ line1: "1 High Street", city: "London", postalCode: "N1 1AA" }] });
+    const result = applyImport(since, items);
+    expect(result.profile.address).toEqual([{ line1: "1 High Street", city: "London", postalCode: "N1 1AA", region: "Greater London" }]);
+  });
+
   it("lets only the first entry of a file fill a stored entry both match", () => {
     const stored = normalizeProfile({ employment: [{ employer: "Halden Cartography", title: "Engineer", startDate: "2021-04" }] });
     const twice = normalizeProfile({

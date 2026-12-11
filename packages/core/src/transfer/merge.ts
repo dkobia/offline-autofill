@@ -129,7 +129,7 @@ export function sharedIdentity(section: RepeatingSectionId, stored: SectionValue
  * telling identity set. A fallback set (any after the section's first) never
  * guesses: it counts only when exactly one stored entry matches through it
  * and none matches through an earlier set; otherwise the entry is new.
- * `only` limits which sets may match (the first alone, or one by its index).
+ * `only` limits which sets may match: that set or an earlier, more telling one.
  */
 export function matchStored(
   section: RepeatingSectionId,
@@ -151,7 +151,7 @@ export function matchStored(
       ties += 1;
     }
   });
-  if (!best || (only !== undefined && best.set !== only) || (best.set > 0 && ties > 1)) {
+  if (!best || (only !== undefined && best.set > only) || (best.set > 0 && ties > 1)) {
     return undefined;
   }
   return best;
@@ -402,7 +402,8 @@ export function applyImport(current: Profile, chosen: readonly ImportItem[]): { 
         const match = section ? entryValues(section, item.match) : undefined;
         const values = section ? entryValues(section, item.values) : undefined;
         // The same entry, found again: the one the match and the values together decide on through the set
-        // the match names (it may have moved since the review), never one an earlier set says is another.
+        // the match names, or an earlier set that says it is the same (it may have moved since the review);
+        // never one an earlier set says is another.
         const named = section && match ? setNamed(section, match) : -1;
         const found = section && match && values && named >= 0 ? matchStored(section, next[section], { ...values, ...match }, named) : undefined;
         const entry = section && found ? next[section][found.index] : undefined;
