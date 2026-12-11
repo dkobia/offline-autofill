@@ -14,6 +14,7 @@ import {
   forgetEntries,
   forgetSites,
   normalizeSiteMappings,
+  documentFitsUpload,
   profileFillsField,
   recallMappings,
   rememberMappings,
@@ -93,6 +94,23 @@ describe("site keys", () => {
 });
 
 describe("the store", () => {
+  it("keeps hosts named like the object's own properties as plain sites", () => {
+    const entry = { target: "field" as const, signature: "input|text|nickname|||nickname|", ordinal: 0, key: "identity.firstName" as const, entry: 0, source: "user" as const };
+    const item = { ref: "#n", target: "field" as const, signature: entry.signature, ordinal: 0 };
+    for (const host of ["constructor", "__proto__", "hasownproperty"]) {
+      const empty = emptySiteMappings();
+      expect(recallMappings(empty, host, [item]).size).toBe(0);
+      expect(forgetEntries(empty, host, [item])).toBe(empty);
+      expect(forgetSites(empty, host)).toBe(empty);
+      const kept = rememberMappings(empty, host, [entry], 1);
+      expect(recallMappings(kept, host, [item]).get("#n")).toMatchObject({ key: "identity.firstName" });
+      const reloaded = normalizeSiteMappings(JSON.parse(JSON.stringify(kept)));
+      expect(Object.getPrototypeOf(reloaded.sites)).toBe(Object.prototype);
+      expect(siteList(reloaded)).toEqual([{ host, fields: 1, updated: 1 }]);
+      expect(siteList(forgetEntries(kept, host, [item]))).toEqual([]);
+    }
+  });
+
   it("normalizes whatever storage held", () => {
     expect(normalizeSiteMappings(undefined)).toEqual(emptySiteMappings());
     expect(normalizeSiteMappings({ version: 2, sites: {} })).toEqual(emptySiteMappings());
@@ -259,8 +277,20 @@ describe("what the user may assign", () => {
     expect(assignableKeys(field({ type: "checkbox", label: "Email me" }), profile, answers)).toEqual([]);
   });
 
-  it("offers uploads the kinds the user has stored, in vocabulary order", () => {
-    expect(assignableKinds(["other", "resume", "resume"]).map((c) => c.key)).toEqual(["resume", "other"]);
+  it("offers uploads the kinds the user has a document of that the upload accepts, in vocabulary order", () => {
+    const doc = (kind: string, fileName: string, mimeType: string) => ({ kind: kind as "resume", fileName, mimeType });
+    const documents = [doc("other", "notes.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), doc("resume", "cv.pdf", "application/pdf"), doc("resume", "cv2.pdf", "application/pdf")];
+    expect(assignableKinds({}, documents).map((c) => c.key)).toEqual(["resume", "other"]);
+    expect(assignableKinds({ accept: ".docx" }, documents).map((c) => c.key)).toEqual(["other"]);
+    expect(documentFitsUpload({ accept: ".docx" }, "resume", documents)).toBe(false);
+    expect(documentFitsUpload({ accept: "application/pdf" }, "resume", documents)).toBe(true);
+  });
+
+  it("offers formats the plan does not shape nothing", () => {
+    const withDates: Profile = { ...profile, employment: [{ employer: "Analytical Engines", startDate: "2020-01" }] };
+    for (const type of ["week", "datetime-local", "time", "color", "range"]) {
+      expect(assignableKeys(field({ type, label: "When" }), withDates, answers)).toEqual([]);
+    }
   });
 
   it("checks a remembered key against the field as any mapping is checked", () => {

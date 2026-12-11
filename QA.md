@@ -84,7 +84,7 @@
     - `packages/core` is pure logic: standard DOM types are fine; `chrome.*`, `browser.*`, and network calls never.
     - Browser-specific code lives only in `packages/extension/platform/`, behind the `Platform` interface, including the Prompt API (`Platform.builtInModel`; Firefox has none).
     - `packages/extension/content/` stays thin, and `packages/shared/` holds protocol types only.
-    - Panel logic that decides what to show lives in pure, unit-tested modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`); `main.ts` only renders and wires.
+    - Panel logic that decides what to show lives in pure, unit-tested modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`); `main.ts` only renders and wires.
       `panel-state.ts` allows one operation at a time and no answer read or save while the profile editor has unsaved changes.
     - The background's per-tab scan state is in memory only; a worker restart asks for a new scan rather than acting on stale refs.
     - Manifest changes go in `manifests/base.json` unless they are genuinely browser-specific.

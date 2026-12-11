@@ -1253,6 +1253,74 @@ describe("fields assigned by hand and remembered per site", () => {
     expect(refused).toMatchObject({ ok: false, error: "not-assignable" });
   });
 
+  it("offers an upload only kinds with a document it accepts", async () => {
+    const h = await ready('<form><label>Pronouns <input name="pronouns"></label><label>Supporting file <input type="file" name="extra" accept=".docx"></label></form>');
+    await h.send({ type: "add-document", document: cv });
+    const scan = await scanned(h);
+    const extra = scan.unmapped.find((u) => u.label === "Supporting file")!;
+    expect(extra.choices).toEqual([]);
+    expect(await h.send({ type: "assign-field", tabId: scan.tabId, ref: extra.ref, key: "resume", entry: 0 })).toMatchObject({ ok: false, error: "not-assignable" });
+  });
+
+  it("keeps a remembered model mapping the fill never offered, or that a later fill of the same scan left out", async () => {
+    const model = vi.fn(async (fields: CollectedField[]) =>
+      fields.filter((f) => f.name === "pronouns").map((field): FieldMapping => ({ ref: field.ref, key: "identity.lastName", entry: 0, source: "model", confidence: 0.6 })),
+    );
+    const h = await ready("job-application.html", { mapFields: model });
+    const first = await scanned(h);
+    const kept = first.plan.assignments.find((a) => a.source === "model")!;
+    await h.send({ type: "fill-page", tabId: first.tabId, requests: [{ ref: kept.ref, value: kept.value }] });
+    await h.send({ type: "save-settings", settings: { ...settings, useModel: false } });
+
+    // The field still holds the fill's value: the plan skips it, so leaving it out of the fill refuses nothing.
+    const second = await scanned(h);
+    expect(second.plan.skipped.find((skip) => skip.ref === kept.ref)).toMatchObject({ reason: "already-filled" });
+    const rules = second.plan.assignments.filter((a) => a.source === "heuristic");
+    await h.send({ type: "fill-page", tabId: second.tabId, requests: rules.map((a) => ({ ref: a.ref, value: a.value })) });
+
+    // Offered and filled, then left out of a second fill of the same scan: written before, not refused.
+    h.document.querySelector<HTMLInputElement>("[name=pronouns]")!.value = "";
+    const third = await scanned(h);
+    const row = third.plan.assignments.find((a) => a.ref === kept.ref)!;
+    expect(row.source).toBe("model");
+    await h.send({ type: "fill-page", tabId: third.tabId, requests: [{ ref: row.ref, value: row.value }] });
+    await h.send({ type: "fill-page", tabId: third.tabId, requests: [] });
+
+    h.document.querySelector<HTMLInputElement>("[name=pronouns]")!.value = "";
+    expect((await scanned(h)).plan.assignments.find((a) => a.ref === kept.ref)?.source).toBe("model");
+  });
+
+  it("learns the kind of the document the user attached in place of the model's", async () => {
+    const h = await ready('<form><label>Pronouns <input name="pronouns"></label><label>Additional document <input type="file" name="extra"></label></form>', {
+      mapUploads: vi.fn(async (uploads: UploadField[]) => uploads.map((upload) => ({ ref: upload.ref, kind: "coverLetter" as const, source: "model" as const, confidence: 0.6 }))),
+    });
+    await h.send({ type: "add-document", document: cv });
+    await h.send({ type: "add-document", document: { ...cv, kind: "coverLetter", fileName: "letter.pdf" } });
+    const scan = await scanned(h);
+    const row = scan.plan.attachments[0]!;
+    expect(row).toMatchObject({ kind: "coverLetter", source: "model" });
+    const resume = row.choices.find((choice) => choice.kind === "resume")!;
+    const fill = (await withDataTransfer(() => h.send({ type: "fill-page", tabId: scan.tabId, requests: [{ ref: row.ref, documentId: resume.documentId }] }))) as FillResponse;
+    expect(fill.outcome.filled).toEqual([row.ref]);
+
+    await h.send({ type: "save-settings", settings: { ...settings, useModel: false, overwrite: true } });
+    expect((await scanned(h)).plan.attachments[0]).toMatchObject({ kind: "resume", source: "user" });
+  });
+
+  it("asks for a new scan when the page put another control at the scanned ref", async () => {
+    const h = await ready('<form><label>Pronouns <input name="pronouns"></label><label>Supporting file <input type="file" name="extra"></label></form>');
+    await h.send({ type: "add-document", document: cv });
+    const scan = await scanned(h);
+    const pronouns = scan.unmapped.find((u) => u.label === "Preferred pronouns" || u.label === "Pronouns")!;
+    const extra = scan.unmapped.find((u) => u.label === "Supporting file")!;
+    // A step of a single-page form replaced in place: same selector path, another control.
+    h.document.querySelector("form")!.innerHTML = '<label>Previous employer <input name="employer_prev"></label><label>Portfolio <input type="file" name="work"></label>';
+    for (const [ref, key] of [[pronouns.ref, "identity.lastName"], [extra.ref, "resume"]] as const) {
+      expect(await h.send({ type: "assign-field", tabId: scan.tabId, ref, key, entry: 0 })).toMatchObject({ ok: false, error: "scan-expired" });
+    }
+    expect(h.storage.has(SITE_MAPPINGS_KEY)).toBe(false);
+  });
+
   it("forgets nothing when asked to forget a host that is not a string", async () => {
     const h = await ready("job-application.html");
     const scan = await scanned(h);

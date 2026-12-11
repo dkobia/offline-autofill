@@ -138,6 +138,7 @@ export {
   siteList,
   rememberedFitsField,
   profileFillsField,
+  documentFitsUpload,
   assignableKeys,
   assignableKinds,
   MAX_SITE_ENTRIES,

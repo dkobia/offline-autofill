@@ -760,7 +760,7 @@ select.plan-file {
 /* "Not recognized": each field with a picker of what the user may assign it.
    The label takes what the picker leaves; a long label ellipsizes rather
    than pushing the picker out of the panel. */
-.unmapped-list {
+.plan-details .unmapped-list {
   list-style: none;
   padding-left: 0;
 }

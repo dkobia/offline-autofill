@@ -11,6 +11,7 @@
 
 import type { DocumentKind } from "../documents/kinds";
 import { DOCUMENT_KINDS, isDocumentKind } from "../documents/kinds";
+import { acceptsFile, type StoredDocument } from "../documents/store";
 import type { CollectedField } from "../forms/collect";
 import type { UploadField } from "../forms/uploads";
 import { isAnswerKey, type AnswerSpec, type FillKey } from "../profile/answers";
@@ -181,10 +182,23 @@ export function normalizeSiteMappings(raw: unknown): SiteMappings {
     }
     if (entries.length > 0) {
       const updated = typeof record.updated === "number" && Number.isFinite(record.updated) ? record.updated : 0;
-      store.sites[key] = { updated, entries: entries.slice(-MAX_SITE_ENTRIES) };
+      setSite(store.sites, key, { updated, entries: entries.slice(-MAX_SITE_ENTRIES) });
     }
   }
   return trimSites(store);
+}
+
+/**
+ * A site's record, read as an own property only: a host such as
+ * "constructor" must not find the object's prototype.
+ */
+function siteOf(store: SiteMappings, key: string | undefined): SiteRecord | undefined {
+  return key !== undefined && Object.hasOwn(store.sites, key) ? store.sites[key] : undefined;
+}
+
+/** Defined, never assigned, so a host such as "__proto__" stays a plain entry. */
+function setSite(sites: Record<string, SiteRecord>, key: string, record: SiteRecord): void {
+  Object.defineProperty(sites, key, { value: record, enumerable: true, writable: true, configurable: true });
 }
 
 function trimSites(store: SiteMappings): SiteMappings {
@@ -199,8 +213,7 @@ function trimSites(store: SiteMappings): SiteMappings {
 /** The remembered mappings of a site, by the ref of the page item each one matches. */
 export function recallMappings(store: SiteMappings, host: string | undefined, items: readonly SignedItem[]): Map<string, RememberedMapping> {
   const recalled = new Map<string, RememberedMapping>();
-  const key = siteKey(host);
-  const record = key ? store.sites[key] : undefined;
+  const record = siteOf(store, siteKey(host));
   if (!record) {
     return recalled;
   }
@@ -224,7 +237,7 @@ export function rememberMappings(store: SiteMappings, host: string | undefined, 
   if (!key || valid.length === 0) {
     return store;
   }
-  const kept = [...(store.sites[key]?.entries ?? [])];
+  const kept = [...(siteOf(store, key)?.entries ?? [])];
   let changed = false;
   for (const entry of valid) {
     const at = kept.findIndex((existing) => sameItem(existing, entry));
@@ -264,7 +277,7 @@ export function forgetEntries(
   source?: RememberedSource,
 ): SiteMappings {
   const key = siteKey(host);
-  const record = key ? store.sites[key] : undefined;
+  const record = siteOf(store, key);
   if (!key || !record) {
     return store;
   }
@@ -276,7 +289,7 @@ export function forgetEntries(
   if (entries.length === 0) {
     delete sites[key];
   } else {
-    sites[key] = { updated: record.updated, entries };
+    setSite(sites, key, { updated: record.updated, entries });
   }
   return { version: SITE_MAPPINGS_VERSION, sites };
 }
@@ -287,7 +300,7 @@ export function forgetSites(store: SiteMappings, host?: string): SiteMappings {
     return emptySiteMappings();
   }
   const key = siteKey(host);
-  if (!key || !store.sites[key]) {
+  if (!key || !siteOf(store, key)) {
     return store;
   }
   const sites = { ...store.sites };
@@ -330,10 +343,14 @@ export function rememberedFitsField(field: CollectedField, mapping: Pick<Remembe
 const TYPED_INPUTS: Readonly<Record<string, readonly FieldKind[]>> = {
   date: ["date", "month"],
   month: ["date", "month"],
-  week: ["date", "month"],
-  "datetime-local": ["date"],
   email: ["email"],
   tel: ["tel"],
+  // Formats the plan does not shape: nothing in the profile fills them.
+  week: [],
+  "datetime-local": [],
+  time: [],
+  color: [],
+  range: [],
 };
 
 function controlTakesKind(field: CollectedField, kind: FieldKind): boolean {
@@ -404,7 +421,19 @@ export function assignableKeys(field: CollectedField, profile: Profile, answers:
 }
 
 /** The document kinds an upload may take, by hand: those the user has stored a document of. */
-export function assignableKinds(storedKinds: Iterable<DocumentKind>): AssignChoice[] {
-  const kinds = new Set(storedKinds);
-  return DOCUMENT_KINDS.filter((spec) => kinds.has(spec.id)).map((spec) => ({ key: spec.id, entry: 0, label: spec.label, group: "Documents" }));
+export function assignableKinds(upload: Pick<UploadField, "accept">, documents: readonly UploadableDocument[]): AssignChoice[] {
+  return DOCUMENT_KINDS.filter((spec) => documentFitsUpload(upload, spec.id, documents)).map((spec) => ({
+    key: spec.id,
+    entry: 0,
+    label: spec.label,
+    group: "Documents",
+  }));
+}
+
+/** What an upload needs to know of a stored document: never its bytes. */
+export type UploadableDocument = Pick<StoredDocument, "kind" | "fileName" | "mimeType">;
+
+/** Whether a stored document of this kind is one the upload accepts. */
+export function documentFitsUpload(upload: Pick<UploadField, "accept">, kind: string, documents: readonly UploadableDocument[]): boolean {
+  return documents.some((document) => document.kind === kind && acceptsFile(upload.accept, document.fileName, document.mimeType));
 }

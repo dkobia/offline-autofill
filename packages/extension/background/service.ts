@@ -21,10 +21,13 @@ import {
   applyAnswers,
   assignableKeys,
   assignableKinds,
+  documentFitsUpload,
   base64ByteLength,
   buildSummaryPrompt,
   describeAnswers,
   eligibleFields,
+  fieldSignature,
+  uploadSignature,
   eligibleUploads,
   forgetEntries,
   forgetSites,
@@ -139,11 +142,13 @@ interface SignedRef {
  * worker; an assignment after it is gone asks for a new scan.
  */
 interface ScanState {
-  fields: CollectedField[];
-  uploads: UploadField[];
   signed: Map<string, SignedRef>;
   /** How each field or upload was mapped, beyond the rules; `recalled` when it came from the site's memory. */
   mapped: Map<string, RememberedMapping & { recalled?: true }>;
+  /** Refs the plan offered as rows: only these can be unticked. */
+  offered: Set<string>;
+  /** Whether a fill already ran for this scan; a later fill's unticked rows were written before, not refused. */
+  filledOnce: boolean;
 }
 
 export interface BackgroundDeps {
@@ -551,8 +556,8 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     const sites = await loadSiteMappings();
     const signed = new Map<string, SignedRef>();
     const remembered = new Map<string, RememberedMapping>();
-    const storedKinds = new Set(documents.map((document) => document.kind));
     const fieldsByRef = new Map(fields.map((field) => [field.ref, field]));
+    const uploadsByRef = new Map(uploads.map((upload) => [upload.ref, upload]));
     for (const host of new Set(frames.map((frame) => frame.host))) {
       const mine = frames.filter((frame) => frame.host === host);
       const items = signItems(
@@ -566,12 +571,13 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       }
       // A remembered key the profile cannot fill now (its value is gone, or
       // the dropdown has no option for it), or a kind with no stored
-      // document, gives way to the rules and the model, and the field is
+      // document the upload accepts, gives way to the rules and the model, and the field is
       // offered for assignment again; the entry stays for when it fits.
       // Values are checked here, so the mapping layer never sees one.
       for (const [ref, mapping] of recallMappings(sites, host, items)) {
         const field = fieldsByRef.get(ref);
-        const usable = field ? profileFillsField(field, mapping, profile) : isDocumentKind(mapping.key) && storedKinds.has(mapping.key);
+        const upload = uploadsByRef.get(ref);
+        const usable = field ? profileFillsField(field, mapping, profile) : upload !== undefined && documentFitsUpload(upload, mapping.key, documents);
         if (usable) remembered.set(ref, mapping);
       }
     }
@@ -615,12 +621,12 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       if (mapping.source === "heuristic") continue;
       mapped.set(mapping.ref, { key: mapping.kind, entry: 0, source: mapping.source, ...(recalled(mapping.ref, mapping.kind, mapping.source) ? { recalled: true as const } : {}) });
     }
-    keepScan(tab.id, { fields, uploads, signed, mapped });
-
     const plan = planFill(fields, resolved.mappings, profile, {
       overwrite: settings.overwrite,
       attach: { uploads, mappings: resolvedUploads.mappings, documents },
     });
+    const offered = new Set([...plan.assignments, ...plan.attachments].map((row) => row.ref));
+    keepScan(tab.id, { signed, mapped, offered, filledOnce: false });
     const response: ScanResponse = {
       ok: true,
       tabId: tab.id,
@@ -629,7 +635,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       uploadCount: resolvedUploads.mappings.length + resolvedUploads.unmapped.length,
       unmapped: [
         ...resolved.unmapped.map((field) => unmappedOf(field, profile, answerSpecs)),
-        ...resolvedUploads.unmapped.map((upload) => unmappedUploadOf(upload, [...storedKinds])),
+        ...resolvedUploads.unmapped.map((upload) => unmappedUploadOf(upload, documents)),
       ],
       blockedCount: resolved.blocked.length + resolvedUploads.blocked.length,
       usedModel: resolved.usedModel || resolvedUploads.usedModel,
@@ -786,8 +792,9 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     if (sign.target === "field") {
       // The page as it is now: the user may have typed into the field since
       // the scan, and the plan must not overwrite that unasked.
-      const field = await freshField(tabId, ref);
-      if (!field) {
+      const fresh = await freshItems(tabId, ref);
+      const field = fresh.host === sign.host ? fresh.fields.find((candidate) => candidate.ref === ref) : undefined;
+      if (!field || !eligibleFields([field]).eligible.length || fieldSignature(field) !== sign.signature) {
         return { ok: false, error: "scan-expired", message: "The field has changed since the scan. Scan the page again to assign it." };
       }
       if (
@@ -799,8 +806,13 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       }
       plan = planFill([field], [{ ref, key, entry: index, source: "user", confidence: 1 }], profile, { overwrite: settings.overwrite });
     } else {
-      const upload = state.uploads.find((candidate) => candidate.ref === ref);
-      if (!upload || !isDocumentKind(key) || !documents.some((document) => document.kind === key)) {
+      // Fresh for the same reason: a file attached by hand since the scan is not replaced unasked.
+      const fresh = await freshItems(tabId, ref);
+      const upload = fresh.host === sign.host ? fresh.uploads.find((candidate) => candidate.ref === ref) : undefined;
+      if (!upload || !eligibleUploads([upload]).eligible.length || uploadSignature(upload) !== sign.signature) {
+        return { ok: false, error: "scan-expired", message: "The field has changed since the scan. Scan the page again to assign it." };
+      }
+      if (!isDocumentKind(key) || !documentFitsUpload(upload, key, documents)) {
         return refuse;
       }
       plan = planFill([], [], profile, {
@@ -816,18 +828,22 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
     }
     const chosen = { key: key as RememberedMapping["key"], entry: sign.target === "field" ? index : 0 };
     state.mapped.set(ref, { ...chosen, source: "user" });
+    state.offered.add(ref);
     const remembered = sign.host
       ? await remember([{ host: sign.host, entry: { target: sign.target, signature: sign.signature, ordinal: sign.ordinal, ...chosen, source: "user" } }])
       : false;
     return { ok: true, plan, remembered };
   }
 
-  /** A field of the tab as its frame describes it now, or undefined when it is gone or no longer one the scan would offer. */
-  async function freshField(tabId: number, ref: string): Promise<CollectedField | undefined> {
+  /**
+   * The fields and uploads of a ref's frame as it describes them now. The
+   * caller checks the item's signature against the scan's, since a ref is a
+   * selector path that a page changing in place can hand to another control.
+   */
+  async function freshItems(tabId: number, ref: string): Promise<{ host: string | undefined; fields: CollectedField[]; uploads: UploadField[] }> {
     const { frameId } = splitRef(ref);
     const answer = await askFrame<CollectFieldsResponse>(tabId, frameId, { type: "collect-fields" });
-    const field = qualifyAll(frameId, listOf(answer?.fields)).find((candidate) => candidate.ref === ref);
-    return field && eligibleFields([field]).eligible.length === 1 ? field : undefined;
+    return { host: siteKey(answer?.host), fields: qualifyAll(frameId, listOf(answer?.fields)), uploads: qualifyAll(frameId, listOf(answer?.uploads)) };
   }
 
   /**
@@ -835,20 +851,36 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
    * kept and the fill wrote are remembered, so the next visit does not ask
    * again; a remembered model mapping the user unticked is forgotten, so
    * the next visit asks again rather than offering the same wrong key. The
-   * user's own choices are never forgotten here. Fields the fill wrote now
-   * hold a value, which a later assignment must respect.
+   * user's own choices are never forgotten here.
    */
-  async function learnFromFill(tabId: number, requested: ReadonlySet<string>, filled: string[]): Promise<void> {
+  async function learnFromFill(tabId: number, requests: readonly FillRequest[], filled: string[]): Promise<void> {
     const state = scans.get(tabId);
     if (!state) {
       return;
     }
+    const requested = new Set(requests.map((request) => request.ref));
+    // Only the first fill of a scan shows what the user refused: a later
+    // fill leaves out rows written before, and a row the plan skipped was
+    // never there to untick.
+    const firstFill = !state.filledOnce;
+    state.filledOnce = true;
     const written = new Set(filled);
-    for (const field of state.fields) {
-      if (written.has(field.ref)) field.hasValue = true;
-    }
+    const kindOf = new Map((await loadDocuments()).map((document) => [document.id, document.kind]));
     const entries: { host: string; entry: RememberedEntry }[] = [];
     const unticked: { host: string; item: SignedRef }[] = [];
+    // A document of another kind attached where a kind was mapped is the
+    // user's correction: remembered as their choice, in place of the mapping.
+    for (const request of requests) {
+      const mapping = state.mapped.get(request.ref);
+      const sign = state.signed.get(request.ref);
+      const kind = "documentId" in request ? kindOf.get(request.documentId) : undefined;
+      if (!mapping || !sign?.host || !kind || kind === mapping.key || !written.has(request.ref)) {
+        continue;
+      }
+      const chosen = { key: kind, entry: 0, source: "user" as const };
+      state.mapped.set(request.ref, chosen);
+      entries.push({ host: sign.host, entry: { target: sign.target, signature: sign.signature, ordinal: sign.ordinal, ...chosen } });
+    }
     for (const [ref, mapping] of state.mapped) {
       const sign = state.signed.get(ref);
       if (mapping.source !== "model" || !sign?.host) {
@@ -856,7 +888,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       }
       if (written.has(ref) && !mapping.recalled) {
         entries.push({ host: sign.host, entry: { target: sign.target, signature: sign.signature, ordinal: sign.ordinal, key: mapping.key, entry: mapping.entry, source: "model" } });
-      } else if (!requested.has(ref) && mapping.recalled) {
+      } else if (firstFill && mapping.recalled && state.offered.has(ref) && !requested.has(ref)) {
         unticked.push({ host: sign.host, item: sign });
       }
     }
@@ -901,7 +933,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
       filled.push(...applied.outcome.filled.map((ref) => qualifyRef(frameId, ref)));
       failed.push(...applied.outcome.failed.map((failure) => ({ ...failure, ref: qualifyRef(frameId, failure.ref) })));
     }
-    await learnFromFill(tabId, new Set(requests.map((request) => request.ref)), filled);
+    await learnFromFill(tabId, requests, filled);
     return { outcome: { filled, failed } };
   }
 }
@@ -936,8 +968,8 @@ function legacySafeContext(context: FormContext): FormContext {
   return { ...context, uploads: [], blockedUploads: [] };
 }
 
-function unmappedUploadOf(upload: UploadField, storedKinds: DocumentKind[]): UnmappedField {
-  return { ref: upload.ref, label: upload.label ?? upload.name ?? upload.id ?? "File upload", choices: assignableKinds(storedKinds), upload: true };
+function unmappedUploadOf(upload: UploadField, documents: readonly StoredDocument[]): UnmappedField {
+  return { ref: upload.ref, label: upload.label ?? upload.name ?? upload.id ?? "File upload", choices: assignableKinds(upload, documents), upload: true };
 }
 
 function unmappedOf(field: CollectedField, profile: Profile, answers: readonly AnswerSpec[]): UnmappedField {
