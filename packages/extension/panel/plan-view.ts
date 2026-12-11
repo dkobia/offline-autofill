@@ -76,6 +76,8 @@ export interface EntryRow {
   section: string;
   block: number;
   entries: readonly number[];
+  /** The user typed its value: it is theirs now, not an entry's. */
+  edited: boolean;
 }
 
 /**
@@ -83,7 +85,8 @@ export interface EntryRow {
  * so an address or a job is never mixed: the block's rows the new entry
  * can fill switch with it (and are ticked again if an earlier switch
  * unticked them), and one it cannot fill is unticked rather than left
- * filling from another entry. Other blocks of the section stay as they are.
+ * filling from another entry. Other blocks of the section stay as they
+ * are, and so does a row the user typed a value into.
  */
 export function entrySwitch(rows: readonly EntryRow[], ref: string, to: number): { switched: string[]; unticked: string[] } {
   const row = rows.find((candidate) => candidate.ref === ref);
@@ -93,7 +96,7 @@ export function entrySwitch(rows: readonly EntryRow[], ref: string, to: number):
     return { switched, unticked };
   }
   for (const other of rows) {
-    if (other.ref === ref || other.section !== row.section || other.block !== row.block) {
+    if (other.ref === ref || other.edited || other.section !== row.section || other.block !== row.block) {
       continue;
     }
     (other.entries.includes(to) ? switched : unticked).push(other.ref);

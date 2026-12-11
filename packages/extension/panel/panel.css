@@ -768,6 +768,8 @@ select.plan-entry {
   grid-column: 2 / -1;
   grid-row: 2;
   margin: 0;
+  /* Room for the resize grip, so it never sits over the last word. */
+  padding-right: 14px;
   min-height: 0;
   white-space: pre-wrap;
   overflow: auto;

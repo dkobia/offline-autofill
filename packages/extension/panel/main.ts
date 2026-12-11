@@ -756,7 +756,13 @@ function entryRows(): EntryRow[] {
   return Array.from(el.planOutput.querySelectorAll<ValueControl>(".plan-edit[data-ref]"), (control) => {
     const options = entryOptions.get(control.dataset.ref!) ?? [];
     const block = Number(control.dataset.block);
-    return { ref: control.dataset.ref!, section: control.dataset.section ?? "", block, entries: options.length > 0 ? options.map((option) => option.entry) : [block] };
+    return {
+      ref: control.dataset.ref!,
+      section: control.dataset.section ?? "",
+      block,
+      entries: options.length > 0 ? options.map((option) => option.entry) : [block],
+      edited: isEdited(control.value, control.dataset.planned ?? ""),
+    };
   });
 }
 
