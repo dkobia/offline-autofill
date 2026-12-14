@@ -177,7 +177,10 @@ export type BackgroundRequest =
   /** Erases the profile, documents, and remembered sites with the vault: the way out of a forgotten passphrase. Settings stay. */
   | { type: "vault-reset" }
   /** The auto-lock, in minutes (0 never), changed on its own: save-settings keeps the stored value, so a stale panel cannot undo it. */
-  | { type: "set-auto-lock"; minutes: number };
+  | { type: "set-auto-lock"; minutes: number }
+  /** Local state for the one-time store review footer (in the clear, no profile or page data, no telemetry). */
+  | { type: "get-review-prompt" }
+  | { type: "dismiss-review-prompt" };
 
 /**
  * Whether the stored profile, documents, and remembered sites are
@@ -273,6 +276,21 @@ export interface PlannedValue {
 
 export interface GetSettingsResponse {
   settings: Settings;
+}
+
+/**
+ * Local state for the one-time store review footer: when this install was
+ * first seen, how many successful fills have run (capped at the prompt
+ * threshold), and whether the user dismissed or followed it.
+ */
+export interface ReviewPromptState {
+  firstSeenAt: number;
+  successes: number;
+  dismissed: boolean;
+}
+
+export interface GetReviewPromptResponse {
+  state: ReviewPromptState;
 }
 
 export interface ProbeEngineResponse {

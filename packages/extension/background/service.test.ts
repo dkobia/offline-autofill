@@ -37,6 +37,7 @@ import type {
   ExportProfileResponse,
   FillResponse,
   GetProfileResponse,
+  GetReviewPromptResponse,
   ListDocumentsResponse,
   ReadAnswersResponse,
   ReadImportResponse,
@@ -53,7 +54,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { BuiltInModel, MessageHandler, Platform } from "../platform/types";
 import { EngineError, type EngineClient } from "./engines";
 import { splitRef } from "./frame-refs";
-import { DOCUMENTS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey, startBackground } from "./service";
+import { DOCUMENTS_KEY, PROFILE_KEY, REVIEW_PROMPT_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey, startBackground } from "./service";
+import { REVIEW_MIN_SUCCESSES } from "../lib/review-prompt";
 import { DOCUMENT_ORPHANS_KEY, VAULT_ERASURES_KEY, VAULT_KEY, VAULT_SESSION_KEY } from "./storage-keys";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "fixtures");
@@ -107,7 +109,12 @@ interface HarnessOptions {
   /** Storage as a previous run of the background left it. */
   storage?: Map<string, unknown>;
   session?: Map<string, unknown>;
+  /** Store reviews URL for this fake build (defaults to Chrome Web Store; pass undefined for Firefox). */
+  storeReviewUrl?: string | undefined;
 }
+
+const TEST_STORE_REVIEW_URL =
+  "https://chromewebstore.google.com/detail/offline-autofill-local-ai/fpcckjgllpobolhfemleonjoidnkbkpb/reviews";
 
 /** Few PBKDF2 iterations keep the tests fast; the count is a parameter for exactly that. */
 const TEST_ITERATIONS = 1_000;
@@ -126,6 +133,8 @@ function harness(fixture: string, engine?: Partial<EngineClient>, options: Harne
   let handler: MessageHandler | undefined;
   const platform: Platform = {
     name: "chrome",
+    version: "0.5.0",
+    storeReviewUrl: "storeReviewUrl" in options ? options.storeReviewUrl : TEST_STORE_REVIEW_URL,
     builtInModel: options.builtInModel,
     getSetting: async (key, fallback) => (storage.has(key) ? (storage.get(key) as never) : fallback),
     setSetting: async (key, value) => {
@@ -1923,7 +1932,7 @@ describe("encryption at rest", () => {
   const SECRETS = ["Ada", "Lovelace", "ada@example.com", "St James", "London", "cv.pdf", "Tailored", cv.data, "jobs.example.com", "identity.lastName"];
 
   function expectSealed(h: Harness): void {
-    const clear = new Set([SETTINGS_KEY, VAULT_KEY, "document-orphans"]);
+    const clear = new Set([SETTINGS_KEY, VAULT_KEY, "document-orphans", REVIEW_PROMPT_KEY]);
     for (const [key, value] of h.storage) {
       if (!clear.has(key)) expect(isEnvelope(value), key).toBe(true);
     }
@@ -2371,5 +2380,127 @@ describe("encryption at rest", () => {
     h.storage.set(VAULT_KEY, { ...record, kdf: { ...record.kdf, salt: "%%%%" } });
     expect(await vault(h, { type: "vault-unlock", passphrase: PASSPHRASE })).toMatchObject({ ok: false, error: "damaged", state: "locked" });
     expect(await vault(h, { type: "vault-reset" })).toMatchObject({ ok: true, state: "off" });
+  });
+});
+
+describe("store review prompt state", () => {
+  it("initializes firstSeenAt once on get-review-prompt without rewriting on later reads", async () => {
+    const h = harness("contact-form.html");
+    let reviewWrites = 0;
+    const origSet = h.platform.setSetting;
+    h.platform.setSetting = async (key, value) => {
+      if (key === REVIEW_PROMPT_KEY) reviewWrites += 1;
+      return origSet(key, value);
+    };
+
+    const first = (await h.send({ type: "get-review-prompt" })) as GetReviewPromptResponse;
+    expect(first.state).toEqual({ firstSeenAt: h.clock.now, successes: 0, dismissed: false });
+    expect(reviewWrites).toBe(1);
+
+    const second = (await h.send({ type: "get-review-prompt" })) as GetReviewPromptResponse;
+    expect(second.state).toEqual(first.state);
+    expect(reviewWrites).toBe(1);
+  });
+
+  it("counts successful fills up to REVIEW_MIN_SUCCESSES, stops writing at the cap, and ignores failed fills", async () => {
+    const h = harness("contact-form.html");
+    let reviewWrites = 0;
+    const origSet = h.platform.setSetting;
+    h.platform.setSetting = async (key, value) => {
+      if (key === REVIEW_PROMPT_KEY) reviewWrites += 1;
+      return origSet(key, value);
+    };
+
+    await h.send({ type: "save-profile", profile });
+    const scanned = (await h.send({ type: "scan-page" })) as Extract<ScanResponse, { ok: true }>;
+    expect(scanned.ok).toBe(true);
+    const firstField = scanned.plan.assignments[0]!;
+
+    // A fill targeting a missing ref writes nothing and does not increment.
+    const failed = (await h.send({ type: "fill-page", tabId: scanned.tabId, requests: [{ ref: "#does-not-exist", value: "Ada" }] })) as FillResponse;
+    expect(failed.outcome.filled).toEqual([]);
+    expect(reviewWrites).toBe(0);
+
+    for (let i = 1; i <= REVIEW_MIN_SUCCESSES + 2; i++) {
+      const filled = (await h.send({ type: "fill-page", tabId: scanned.tabId, requests: [{ ref: firstField.ref, value: firstField.value }] })) as FillResponse;
+      expect(filled.outcome.filled.length).toBeGreaterThan(0);
+    }
+
+    const stored = (await h.send({ type: "get-review-prompt" })) as GetReviewPromptResponse;
+    expect(stored.state).toEqual({ firstSeenAt: h.clock.now, successes: REVIEW_MIN_SUCCESSES, dismissed: false });
+    expect(reviewWrites).toBe(REVIEW_MIN_SUCCESSES);
+  });
+
+  it("persists dismissal permanently, serializes against a slow fill write, and stays available while locked", async () => {
+    const h = harness("contact-form.html");
+    await h.send({ type: "save-profile", profile });
+    const scanned = (await h.send({ type: "scan-page" })) as Extract<ScanResponse, { ok: true }>;
+    const firstField = scanned.plan.assignments[0]!;
+
+    let releaseFirstWrite: (() => void) | undefined;
+    let reviewWrites = 0;
+    const origSet = h.platform.setSetting;
+    h.platform.setSetting = async (key, value) => {
+      if (key === REVIEW_PROMPT_KEY) {
+        reviewWrites += 1;
+        if (reviewWrites === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirstWrite = resolve;
+          });
+        }
+      }
+      return origSet(key, value);
+    };
+
+    const fillPromise = h.send({ type: "fill-page", tabId: scanned.tabId, requests: [{ ref: firstField.ref, value: firstField.value }] }) as Promise<FillResponse>;
+    // fill-page answers without waiting for the slow review-prompt write.
+    const fillResult = await fillPromise;
+    expect(fillResult.outcome.filled).toEqual([firstField.ref]);
+    await vi.waitFor(() => expect(releaseFirstWrite).toBeDefined());
+
+    // Dismiss while the fill's review-prompt write is still in flight.
+    const dismissPromise = h.send({ type: "dismiss-review-prompt" }) as Promise<GetReviewPromptResponse>;
+    releaseFirstWrite?.();
+    const dismissed = await dismissPromise;
+    expect(dismissed.state).toEqual({ firstSeenAt: h.clock.now, successes: 1, dismissed: true });
+
+    // A later fill does not overwrite dismissed or write again.
+    const writesAfterDismiss = reviewWrites;
+    await h.send({ type: "fill-page", tabId: scanned.tabId, requests: [{ ref: firstField.ref, value: firstField.value }] });
+    await h.send({ type: "get-review-prompt" });
+    expect(reviewWrites).toBe(writesAfterDismiss);
+
+    // Turning on encryption, locking, and resetting keep review-prompt in the clear and readable.
+    await h.send({ type: "vault-enable", passphrase: "correct horse battery staple" });
+    await h.send({ type: "vault-lock" });
+    const whileLocked = (await h.send({ type: "get-review-prompt" })) as GetReviewPromptResponse;
+    expect(whileLocked.state.dismissed).toBe(true);
+    await h.send({ type: "vault-reset" });
+    const afterReset = (await h.send({ type: "get-review-prompt" })) as GetReviewPromptResponse;
+    expect(afterReset.state.dismissed).toBe(true);
+  });
+
+  it("never writes review-prompt state on builds without a store listing", async () => {
+    const h = harness("contact-form.html", undefined, { storeReviewUrl: undefined });
+    await h.send({ type: "save-profile", profile });
+    const scanned = (await h.send({ type: "scan-page" })) as Extract<ScanResponse, { ok: true }>;
+    const firstField = scanned.plan.assignments[0]!;
+    await h.send({ type: "fill-page", tabId: scanned.tabId, requests: [{ ref: firstField.ref, value: firstField.value }] });
+
+    const getRes = (await h.send({ type: "get-review-prompt" })) as GetReviewPromptResponse;
+    expect(getRes.state.dismissed).toBe(true);
+    const dismissRes = (await h.send({ type: "dismiss-review-prompt" })) as GetReviewPromptResponse;
+    expect(dismissRes.state.dismissed).toBe(true);
+    expect(h.storage.has(REVIEW_PROMPT_KEY)).toBe(false);
+  });
+
+  it("never breaks a fill when storing review-prompt state fails", async () => {
+    const h = harness("contact-form.html", undefined, { failWrites: new Set([REVIEW_PROMPT_KEY]) });
+    await h.send({ type: "save-profile", profile });
+    const scanned = (await h.send({ type: "scan-page" })) as Extract<ScanResponse, { ok: true }>;
+    const firstField = scanned.plan.assignments[0]!;
+
+    const filled = (await h.send({ type: "fill-page", tabId: scanned.tabId, requests: [{ ref: firstField.ref, value: firstField.value }] })) as FillResponse;
+    expect(filled.outcome.filled).toEqual([firstField.ref]);
   });
 });

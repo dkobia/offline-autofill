@@ -2,7 +2,7 @@
 
 **Offline Autofill**
 
-Last updated: 11 December 2026
+Last updated: 14 December 2026
 
 ## Summary
 
@@ -28,6 +28,9 @@ For each such field it keeps the site's hostname (for example `jobs.example.com`
 It never keeps the value that was filled.
 These are stored the same way, and the extension's settings list the sites and let you forget one or all of them.
 
+On listed store builds (Chrome), the extension also keeps a small local review-prompt record: when this install was first seen, a counter capped at 3 successful fills, and whether you dismissed or followed the one-time review link.
+It holds no profile, document, or page data and is never sent anywhere; clicking **Leave a review** or **Report an issue** opens the Chrome Web Store or GitHub in a normal browser tab.
+
 ### Encryption with a passphrase
 
 Encryption is off by default.
@@ -41,7 +44,8 @@ With the panel closed, the key stays in the browser's session memory, never on d
 If a change to turn encryption on or off is interrupted, some records may stay in their old form until it finishes, the next time the extension is used.
 Without the passphrase the encrypted data cannot be read, by you or by anyone else.
 There is no recovery: if you forget the passphrase, the only way back is to erase the profile, documents, and remembered fields and start again.
-These stay unencrypted: the settings, the record that holds the protected key, the identifiers of documents being cleaned up after a failed change, a count of how many times the data was erased, and the panel's own display preferences.
+These stay unencrypted: the settings, the record that holds the protected key, the identifiers of documents being cleaned up after a failed change, a count of how many times the data was erased, the panel's own display preferences, and (on listed store builds) a small local review-prompt record (when this install was first seen, a counter capped at 3 successful fills, and whether you dismissed or followed the one-time review link).
+That review-prompt record holds no profile, document, or page data and is never sent anywhere; clicking **Leave a review** or **Report an issue** opens the Chrome Web Store or GitHub in a normal browser tab.
 Anyone who can read the browser's files can still see how many documents are stored and roughly how large they are.
 Data stored before encryption was turned on may remain in the browser's storage files on disk until the browser compacts them.
 
@@ -105,7 +109,7 @@ In addition, the address you configure is checked against a list of local hostna
 - **`webNavigation`** lets the extension list the frames of that one page, because application forms are often embedded from another site (a company careers page showing a Greenhouse or Lever form).
   It is used only when you scan or fill, only for the tab you are looking at, and only to find the frames to ask; the addresses it returns are not kept, shown, or sent anywhere.
   Chrome describes this permission as "Read your browsing history"; the extension reads no history.
-- **`storage`** keeps your profile, documents, remembered fields, and settings, as described above.
+- **`storage`** keeps your profile, documents, remembered fields, settings, and the small review-prompt record, as described above.
 - **`unlimitedStorage`** lets the stored documents exceed the browser's default 10 MB allowance for extension storage.
 - **`sidePanel`** displays the extension's own interface. It does not read page content.
 - **Access to `localhost` and `127.0.0.1`** lets the extension reach the local inference server you run.
