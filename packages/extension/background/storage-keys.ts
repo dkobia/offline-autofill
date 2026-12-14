@@ -51,5 +51,8 @@ export const VAULT_SESSION_KEY = "vault-session";
  */
 export const VAULT_ERASURES_KEY = "vault-erasures";
 
+/** Local UI preference for the one-time store review footer. In the clear (no profile or page data). */
+export const REVIEW_PROMPT_KEY = "review-prompt";
+
 /** What an open panel watches to follow a change another window or the background made. */
 export const VAULT_WATCHED_KEYS = [VAULT_KEY, VAULT_MIGRATION_KEY, VAULT_ERASURES_KEY, VAULT_SESSION_KEY, SETTINGS_KEY] as const;

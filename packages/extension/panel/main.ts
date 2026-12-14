@@ -16,6 +16,7 @@ import type {
   FillRequest,
   FillResponse,
   GetProfileResponse,
+  GetReviewPromptResponse,
   GetSettingsResponse,
   ImportItem,
   ListDocumentsResponse,
@@ -23,6 +24,7 @@ import type {
   ProbeEngineResponse,
   ReadAnswersResponse,
   ReadImportResponse,
+  ReviewPromptState,
   SaveAnswersResponse,
   SaveProfileResponse,
   ScanResponse,
@@ -36,8 +38,17 @@ import type {
   VaultStatus,
 } from "@offline-autofill/shared";
 import { platform } from "@platform";
-import { DOCUMENTS_KEY, PROFILE_KEY, VAULT_WATCHED_KEYS } from "../background/storage-keys";
+import { DOCUMENTS_KEY, PROFILE_KEY, REVIEW_PROMPT_KEY, VAULT_WATCHED_KEYS } from "../background/storage-keys";
+import { ISSUES_URL } from "../lib/review-prompt";
 import { ENGINE_LABELS, acceptsApiKey, endpointAfterSwitch, availableEngines, defaultSettings, isLocalEndpoint, isServerEngine, normalizeSettings } from "../lib/settings";
+import {
+  REVIEW_ACTION_LABEL,
+  REVIEW_COPY,
+  REVIEW_DISMISS_LABEL,
+  REVIEW_ISSUE_LABEL,
+  reviewBannerVisible,
+  settingsFooterModel,
+} from "./review-view";
 import {
   CAPTURE_INTRO,
   DIFFERENT_PAGE,
@@ -213,6 +224,12 @@ const el = {
   sitesList: byId<HTMLUListElement>("sites-list"),
   forgetAllSitesButton: byId<HTMLButtonElement>("forget-all-sites-button"),
   sitesStatus: byId<HTMLParagraphElement>("sites-status"),
+  settingsFooter: byId<HTMLElement>("settings-footer"),
+  reviewFooter: byId<HTMLElement>("review-footer"),
+  reviewCopy: byId<HTMLParagraphElement>("review-copy"),
+  reviewLink: byId<HTMLAnchorElement>("review-link"),
+  reviewIssueLink: byId<HTMLAnchorElement>("review-issue-link"),
+  reviewDismiss: byId<HTMLButtonElement>("review-dismiss"),
   encryptionOffer: byId<HTMLDivElement>("encryption-offer"),
   encryptionOfferText: byId<HTMLParagraphElement>("encryption-offer-text"),
   offerOpenButton: byId<HTMLButtonElement>("offer-open-button"),
@@ -326,11 +343,20 @@ async function writingProfile<T>(write: Promise<T>): Promise<T> {
 /** Whether the vault's state may be followed yet: boot paints first, then follows. */
 let booted = false;
 let followAfterBoot = false;
+let refreshReviewAfterBoot = false;
 /** The view the user chose; while locked, Fill, Profile, and Documents show the unlock view in its place (vault-view.ts). */
 let requestedView: ViewId = "fill-view";
 /** Whether the user said "Not now" to the Profile view's offer of encryption. */
 let offerDismissed = false;
 const OFFER_DISMISSED_KEY = "encryption-offer-dismissed";
+/** Local review-prompt state, loaded on boot and refreshed via storage change events. */
+let reviewState: ReviewPromptState | null = null;
+/** Monotonic latch: once dismissed in this panel, an earlier in-flight reply can never un-dismiss it. */
+let reviewDismissed = false;
+/** Counts review-prompt reads/updates so an older reply never overwrites a newer dismissal. */
+let reviewSeq = 0;
+/** True only after a fill wrote at least one field/file on the current scan. */
+let lastFillSucceeded = false;
 
 /**
  * Whether an operation may start; when it may not, the reason is shown
@@ -382,6 +408,7 @@ function setBusy(flag: boolean): void {
     }
   }
   el.resetButton.disabled = flag || !resetConfirmed(el.resetConfirm.value);
+  renderReviewFooter();
 }
 /** Counts scans, so a slow description for an earlier scan is dropped, never painted over a newer one. */
 let describeSeq = 0;
@@ -425,6 +452,7 @@ function paintView(): void {
   if (visible !== "fill-view") {
     clearPageHighlight();
   }
+  renderReviewFooter();
 }
 
 // ---- Engine status ------------------------------------------------------------------
@@ -567,6 +595,7 @@ async function runScan(): Promise<void> {
   scan = null;
   filledRefs = new Set();
   writtenValues = new Map();
+  lastFillSucceeded = false;
   setBusy(true);
   setRunStatus("Scanning…");
   renderEmpty(true);
@@ -1349,6 +1378,7 @@ async function runFill(): Promise<void> {
     outcome.filled,
   );
   setRunStatus(fillSummary(outcome, files), outcome.filled.length === 0 ? "error" : undefined);
+  lastFillSucceeded = outcome.filled.length > 0;
   const filled = new Set(outcome.filled);
   const failed = new Set(outcome.failed.map((f) => f.ref));
   for (const box of el.planOutput.querySelectorAll<HTMLInputElement>("input[type=checkbox][data-ref]")) {
@@ -1361,6 +1391,10 @@ async function runFill(): Promise<void> {
     row.classList.toggle("failed", failed.has(box.dataset.ref!));
   }
   updateFillButton();
+  renderReviewFooter();
+  if (lastFillSucceeded) {
+    void refreshReviewPrompt();
+  }
 }
 
 // ---- Save answers -------------------------------------------------------------------
@@ -1411,8 +1445,10 @@ async function runReadAnswers(): Promise<void> {
   // extension's own; the scan goes, and the next read stands on its own.
   if (scan && !describesPlan(scan.tabId, response.tabId)) {
     scan = null;
+    lastFillSucceeded = false;
     setRunStatus(DIFFERENT_PAGE, "error");
     renderEmpty(false);
+    renderReviewFooter();
     return;
   }
   if (response.candidates.length === 0) {
@@ -1423,6 +1459,7 @@ async function runReadAnswers(): Promise<void> {
   setRunStatus(captureSummary(response.candidates));
   reviewBeforeCapture = snapshotReview();
   renderCapture(response.candidates);
+  renderReviewFooter();
 }
 
 function renderCapture(candidates: AnswerCandidate[]): void {
@@ -1518,6 +1555,7 @@ function leaveCapture(): void {
     setRunStatus(null);
     renderEmpty(false);
   }
+  renderReviewFooter();
 }
 
 async function runSaveAnswers(): Promise<void> {
@@ -2886,6 +2924,15 @@ document.addEventListener("visibilitychange", () => {
     return;
   }
   void checkVault();
+  void refreshReviewPrompt();
+});
+
+platform.onStorageChanged([REVIEW_PROMPT_KEY], () => {
+  if (!booted) {
+    refreshReviewAfterBoot = true;
+    return;
+  }
+  void refreshReviewPrompt();
 });
 
 function forgetProtected(): void {
@@ -2900,6 +2947,7 @@ function forgetProtected(): void {
   reviewBeforeCapture = undefined;
   filledRefs = new Set();
   writtenValues = new Map();
+  lastFillSucceeded = false;
   // A description still on its way belongs to a page that is no longer on screen.
   describeSeq++;
   describedTab = null;
@@ -2915,6 +2963,7 @@ function forgetProtected(): void {
   }
   renderEmpty(false);
   renderSitesLocked();
+  renderReviewFooter();
 }
 
 /** The profile (unless the editor holds unsaved changes) and the documents, as stored now. */
@@ -3332,9 +3381,125 @@ async function forgetSites(host?: string): Promise<void> {
   target.focus();
 }
 
+// ---- Store review and settings footers ----------------------------------------------
+
+el.reviewLink.addEventListener("click", () => dismissReview());
+el.reviewLink.addEventListener("auxclick", (event) => {
+  if (event.button === 1) {
+    dismissReview();
+  }
+});
+el.reviewDismiss.addEventListener("click", () => dismissReview());
+
+function renderFootersInit(): void {
+  el.reviewCopy.textContent = REVIEW_COPY;
+  el.reviewLink.textContent = REVIEW_ACTION_LABEL;
+  if (platform.storeReviewUrl) {
+    el.reviewLink.href = platform.storeReviewUrl;
+  }
+  el.reviewIssueLink.textContent = REVIEW_ISSUE_LABEL;
+  el.reviewIssueLink.href = ISSUES_URL;
+  el.reviewDismiss.textContent = REVIEW_DISMISS_LABEL;
+
+  const model = settingsFooterModel({
+    version: platform.version,
+    storeReviewUrl: platform.storeReviewUrl,
+    issuesUrl: ISSUES_URL,
+  });
+  const nodes: Node[] = [];
+  if (model.version) {
+    const ver = document.createElement("span");
+    ver.className = "settings-footer-version";
+    ver.textContent = model.version;
+    nodes.push(ver);
+  }
+  for (const link of model.links) {
+    if (nodes.length > 0) {
+      const sep = document.createElement("span");
+      sep.className = "settings-footer-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "·";
+      nodes.push(sep);
+    }
+    const anchor = document.createElement("a");
+    anchor.className = "text-link";
+    anchor.href = link.href;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.textContent = link.label;
+    if (link.kind === "review") {
+      anchor.addEventListener("click", () => dismissReview());
+      anchor.addEventListener("auxclick", (event) => {
+        if (event.button === 1) {
+          dismissReview();
+        }
+      });
+    }
+    nodes.push(anchor);
+  }
+  el.settingsFooter.replaceChildren(...nodes);
+}
+
+async function refreshReviewPrompt(): Promise<void> {
+  if (!platform.storeReviewUrl) {
+    return;
+  }
+  const seq = ++reviewSeq;
+  try {
+    const response = (await platform.sendMessage({ type: "get-review-prompt" })) as GetReviewPromptResponse | undefined;
+    if (seq !== reviewSeq || !response) {
+      return;
+    }
+    reviewState = reviewDismissed ? { ...response.state, dismissed: true } : response.state;
+    renderReviewFooter();
+  } catch {
+    // Review state is optional; leave the footer hidden if unavailable.
+  }
+}
+
+function dismissReview(): void {
+  if (!platform.storeReviewUrl) {
+    return;
+  }
+  // If focus is inside the fill view's review footer (either Dismiss or Leave a review),
+  // move it before hiding so focus never drops to document.body.
+  const wasFocused = el.reviewFooter.contains(document.activeElement);
+  reviewDismissed = true;
+  const seq = ++reviewSeq;
+  if (reviewState) {
+    reviewState = { ...reviewState, dismissed: true };
+  }
+  renderReviewFooter();
+  if (wasFocused) {
+    const target = !el.scanButton.disabled ? el.scanButton : el.tabs[0];
+    target?.focus();
+  }
+  void platform.sendMessage({ type: "dismiss-review-prompt" }).then(
+    (response) => {
+      if (seq === reviewSeq && response) {
+        reviewState = { ...(response as GetReviewPromptResponse).state, dismissed: true };
+        renderReviewFooter();
+      }
+    },
+    () => {},
+  );
+}
+
+function renderReviewFooter(): void {
+  el.reviewFooter.hidden = !reviewBannerVisible({
+    state: reviewState,
+    storeReviewUrl: platform.storeReviewUrl,
+    fillSucceeded: lastFillSucceeded && scan !== null && capture === null,
+    busy: state.busy,
+    locked: vaultState === "locked",
+    now: Date.now(),
+  });
+}
+
 async function boot(): Promise<void> {
   const seen = vaultAnswers;
-  const [settingsResponse, vaultResponse, profileResponse, documentsResponse, open, dismissed] = (await Promise.all([
+  const reviewBootSeq = ++reviewSeq;
+  const [settingsResponse, vaultResponse, profileResponse, documentsResponse, open, dismissed, reviewResponse] = (await Promise.all([
     // A worker stopped mid-reply rejects: boot still paints (with defaults) and follows the vault after.
     platform.sendMessage({ type: "get-settings" }).catch(() => undefined),
     platform.sendMessage({ type: "vault-status" }).catch(() => undefined),
@@ -3342,6 +3507,7 @@ async function boot(): Promise<void> {
     platform.sendMessage({ type: "list-documents" }).catch(() => undefined),
     platform.getSetting(SUMMARY_OPEN_KEY, true).catch(() => true),
     platform.getSetting(OFFER_DISMISSED_KEY, false).catch(() => false),
+    platform.storeReviewUrl ? platform.sendMessage({ type: "get-review-prompt" }).catch(() => undefined) : Promise.resolve(undefined),
   ])) as [
     GetSettingsResponse | undefined,
     VaultResponse | undefined,
@@ -3349,6 +3515,7 @@ async function boot(): Promise<void> {
     ListDocumentsResponse | LockedResponse | undefined,
     unknown,
     unknown,
+    GetReviewPromptResponse | undefined,
   ];
   settings = normalizeSettings(settingsResponse?.settings, defaultSettings(hasBuiltIn));
   // A protected answer that says locked outranks a status read a moment before the auto-lock struck.
@@ -3362,6 +3529,10 @@ async function boot(): Promise<void> {
   documents = normalizeDocuments(isLocked(documentsResponse) ? undefined : documentsResponse?.documents);
   summaryOpen = open !== false;
   offerDismissed = dismissed === true;
+  if (reviewBootSeq === reviewSeq && reviewResponse) {
+    reviewState = reviewDismissed ? { ...reviewResponse.state, dismissed: true } : reviewResponse.state;
+  }
+  renderFootersInit();
   renderSettings();
   renderProfile();
   renderDocuments();
@@ -3374,6 +3545,10 @@ async function boot(): Promise<void> {
     // The vault changed while the panel was loading, and what was just painted may predate it.
     followAfterBoot = false;
     void followVault();
+  }
+  if (refreshReviewAfterBoot) {
+    refreshReviewAfterBoot = false;
+    void refreshReviewPrompt();
   }
   await probe();
 }

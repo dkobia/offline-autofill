@@ -61,7 +61,7 @@
     - Samples in `fixtures/transfer/` are authored, never a real person's file.
 
 5. **Encryption at rest**
-    - Every read and write of a protected record (the profile, the document index, each document's bytes, the remembered sites) goes through the background's Vault, never `getSetting` / `setSetting`; only settings, the orphan id list, the vault record, the migration marker, the erase count, and the panel's UI preferences are stored in the clear.
+    - Every read and write of a protected record (the profile, the document index, each document's bytes, the remembered sites) goes through the background's Vault, never `getSetting` / `setSetting`; only settings, the orphan id list, the vault record, the migration marker, the erase count, the review-prompt record (`REVIEW_PROMPT_KEY`), and the panel's UI preferences are stored in the clear.
     - While encryption is on, no protected record is written in the clear: tests assert on the raw fake storage, and a new protected key is sealed by the migration (`PROTECTED_KEYS` or the `document:` prefix).
     - Records are sealed one by one with AES-GCM, a fresh IV per write, and the storage key as additional authenticated data; the data key is wrapped under PBKDF2-SHA256 (600,000 iterations in production; only tests pass fewer), and a wrong passphrase is told only by the unwrap failing.
     - The passphrase is never stored, logged, shown, or put in an error message; the data key lives only in `storage.session`, left at its default access level so content scripts cannot read it.
@@ -109,6 +109,7 @@
     - An API key is a credential: it lives in `Settings.apiKey`, goes out only as the bearer token to the configured localhost endpoint, never into a prompt, and is never logged or shown unmasked (the client masks it in server error text).
       `acceptsApiKey` decides which engines take one, and switching engines in the form clears it.
     - Zero telemetry: no analytics, no error reporting services, no update pings.
+      The one-time store review footer (`REVIEW_PROMPT_KEY` in `storage.local`, in the clear outside `PROTECTED_KEYS`) stores only `{ firstSeenAt, successes, dismissed }`, caps `successes` at 3, stops writing once dismissed or at the cap, never writes on unlisted builds (Firefox), serializes completion and dismissal writes in the background, and never opens a store or GitHub link unless the user clicks it.
 
 10. **Profile and vocabulary**
     - A new profile key is added in `packages/core/src/profile/keys.ts` with a plain-words description (the model reads it), plus a pattern in `mapping/heuristics.ts` and a fixture assertion if it needs new matching.
@@ -120,7 +121,7 @@
     - `packages/core` is pure logic: standard DOM types are fine; `chrome.*`, `browser.*`, and network calls never.
     - Browser-specific code lives only in `packages/extension/platform/`, behind the `Platform` interface, including the Prompt API (`Platform.builtInModel`; Firefox has none).
     - `packages/extension/content/` stays thin, and `packages/shared/` holds protocol types only.
-    - Panel logic that decides what to show lives in pure, unit-tested modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`, `transfer-view.ts`, `profile-sync.ts`); `main.ts` only renders and wires.
+    - Panel logic that decides what to show lives in pure, unit-tested modules (`plan-view.ts`, `answers-view.ts`, `panel-state.ts`, `profile-form.ts`, `documents-view.ts`, `status-view.ts`, `summary-view.ts`, `sites-view.ts`, `vault-view.ts`, `transfer-view.ts`, `profile-sync.ts`, `review-view.ts`); `main.ts` only renders and wires.
       `panel-state.ts` allows one operation at a time and no answer read or save, export, or import while the profile editor has unsaved changes.
     - The background's per-tab scan state is in memory only; a worker restart asks for a new scan rather than acting on stale refs.
     - Manifest changes go in `manifests/base.json` unless they are genuinely browser-specific.

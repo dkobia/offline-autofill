@@ -113,6 +113,7 @@ import type {
   FillRequest,
   FillResponse,
   GetProfileResponse,
+  GetReviewPromptResponse,
   SaveProfileResponse,
   GetSettingsResponse,
   HighlightResponse,
@@ -124,6 +125,7 @@ import type {
   PlannedValue,
   ReadAnswersResponse,
   ReadImportResponse,
+  ReviewPromptState,
   SaveAnswersResponse,
   ScanResponse,
   Settings,
@@ -134,12 +136,13 @@ import type {
 } from "@offline-autofill/shared";
 import type { Platform } from "../platform/types";
 import { defaultSettings, modelSelected, normalizeSettings } from "../lib/settings";
+import { dismissReviewPrompt, normalizeReviewPrompt, recordReviewSuccess, type ReviewTransition } from "../lib/review-prompt";
 import { EngineError, type EngineClient } from "./engines";
 import { qualifyRef, splitRef } from "./frame-refs";
-import { DOCUMENTS_KEY, DOCUMENT_ORPHANS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey } from "./storage-keys";
+import { DOCUMENTS_KEY, DOCUMENT_ORPHANS_KEY, PROFILE_KEY, REVIEW_PROMPT_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey } from "./storage-keys";
 import { VaultLocked, VaultRefused, createVaultStore } from "./vault";
 
-export { DOCUMENTS_KEY, DOCUMENT_ORPHANS_KEY, PROFILE_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey } from "./storage-keys";
+export { DOCUMENTS_KEY, DOCUMENT_ORPHANS_KEY, PROFILE_KEY, REVIEW_PROMPT_KEY, SETTINGS_KEY, SITE_MAPPINGS_KEY, documentDataKey } from "./storage-keys";
 
 /** A local model can take a while on weak hardware; past this the outline stands alone. */
 export const SUMMARY_TIMEOUT_MS = 90_000;
@@ -222,6 +225,7 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
   let siteWrites: Promise<unknown> = Promise.resolve();
   let profileWrites: Promise<unknown> = Promise.resolve();
   let settingsWrites: Promise<unknown> = Promise.resolve();
+  let reviewWrites: Promise<unknown> = Promise.resolve();
 
   /**
    * A request that reads or writes protected data: answered `{ locked: true }`
@@ -369,6 +373,10 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
             scans.clear();
           }),
         );
+      case "get-review-prompt":
+        return updateReviewPrompt((state) => ({ state, changed: false }));
+      case "dismiss-review-prompt":
+        return updateReviewPrompt(dismissReviewPrompt);
       default:
         return undefined;
     }
@@ -1464,7 +1472,32 @@ export function startBackground({ platform, createEngine, summaryTimeoutMs = SUM
         console.error("Offline Autofill: couldn’t remember the fields this fill used.", error);
       }
     });
+    if (filled.length > 0 && platform.storeReviewUrl) {
+      // Never blocks or fails a fill: serialized behind reviewWrites on its own.
+      void updateReviewPrompt(recordReviewSuccess).catch(() => {});
+    }
     return { outcome: { filled, failed } };
+  }
+
+  /**
+   * Serializes updates to the local review-prompt record (a non-personal UI
+   * preference stored in the clear), so a fill completion never races a
+   * dismissal. Unlisted builds (Firefox) never touch storage.
+   */
+  function updateReviewPrompt(step: (state: ReviewPromptState) => ReviewTransition): Promise<GetReviewPromptResponse> {
+    if (!platform.storeReviewUrl) {
+      return Promise.resolve({ state: { firstSeenAt: 0, successes: 0, dismissed: true } });
+    }
+    const write = reviewWrites.then(async (): Promise<GetReviewPromptResponse> => {
+      const normalized = normalizeReviewPrompt(await platform.getSetting<unknown>(REVIEW_PROMPT_KEY, undefined), clock());
+      const next = step(normalized.state);
+      if (normalized.changed || next.changed) {
+        await platform.setSetting(REVIEW_PROMPT_KEY, next.state);
+      }
+      return { state: next.state };
+    });
+    reviewWrites = write.catch(() => {});
+    return write;
   }
 }
 

@@ -37,6 +37,8 @@ function fake(seed: Record<string, unknown> = {}): Fake {
   };
   const platform: Platform = {
     name: "chrome",
+    version: "0.5.0",
+    storeReviewUrl: undefined,
     builtInModel: undefined,
     getSetting: async (key, fallback) => (storage.has(key) ? (storage.get(key) as never) : fallback),
     setSetting: async (key, value) => void storage.set(key, value),

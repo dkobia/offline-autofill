@@ -87,7 +87,7 @@ Off by default. Turn it on under **Settings** with a passphrase of at least 8 ch
 - Your profile, saved answers, documents, and remembered sites are encrypted with AES-GCM. The key is protected by
   your passphrase (PBKDF2-SHA256, 600,000 iterations).
 - Not encrypted: settings (the model, its address, and a local server's API key, which only opens a server on this
-  machine) and the panel's own preferences.
+  machine), the panel's own preferences, and (on Chrome) the small local review-prompt record.
 - Once unlocked, the key stays in the browser's memory (never on disk) until you lock it or close the browser. It
   also locks after a period without use (15 minutes by default): on time while the panel is open, otherwise the next
   time you use the extension.

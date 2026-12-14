@@ -141,6 +141,14 @@ It is the extension's own element, never a change to the page's control: a 2px i
 Hovering a row shows it without scrolling; focusing or clicking a row also scrolls the field to the middle of the view, instantly under reduced motion.
 It goes when the pointer or focus leaves the list, when a scan or fill starts, and when the panel closes.
 
+### Store review and settings footers
+
+In settings, a quiet footer sits below Remembered fields under a hairline (`border-top: 1px solid var(--line)`): the version in small muted mono (`v0.5.0`), a `Leave a review` link on builds with a store listing, and `Report an issue` (GitHub Issues), separated by muted middots.
+Clicking `Leave a review` opens the store's reviews page in a new tab and permanently dismisses the one-time prompt.
+
+In the Fill view, below the plan under a hairline (never in Profile, Documents, or Unlock), a one-time earned review footer appears only on listed builds, once at least 3 fills have succeeded and at least 3 days have elapsed since the install was first seen, while the panel is unlocked, idle, not in Save answers review, and the last fill on the current scan wrote at least one field or file.
+It carries one muted line of neutral copy, a quiet outlined `Leave a review` link, a quiet `Report an issue` text link, and a quiet `Dismiss` text button; clicking `Leave a review` or `Dismiss` hides it permanently, and activating either while focus is inside the footer moves focus back to Scan (or the Fill tab when Scan is disabled).
+
 ### Reference
 
-`packages/extension/panel/panel.css`, with the pure view modules beside it (`plan-view.ts`, `status-view.ts`, `profile-form.ts`, and the rest listed in AGENTS.md).
+`packages/extension/panel/panel.css`, with the pure view modules beside it (`plan-view.ts`, `status-view.ts`, `profile-form.ts`, `review-view.ts`, and the rest listed in AGENTS.md).
